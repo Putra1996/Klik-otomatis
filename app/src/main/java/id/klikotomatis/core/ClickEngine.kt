@@ -18,10 +18,6 @@ class RunSignals {
     var stop: StopReason? = null
         private set
 
-    /** Ketukan ditahan sampai waktu ini, dipakai saat halaman sedang berpindah. */
-    @Volatile
-    var holdUntilNanos: Long = Long.MIN_VALUE
-
     @Volatile
     var clicks: Int = 0
 
@@ -64,6 +60,7 @@ class ClickEngine(
     private val waiter: PreciseWaiter,
     private val tapper: Tapper,
     private val signals: RunSignals,
+    private val guard: ScreenGuard,
 ) {
     fun run(plan: RunPlan): EngineResult {
         val times = LongArray(HARD_MAX_TAPS)
@@ -89,12 +86,13 @@ class ClickEngine(
         var slot = plan.fireAtNanos
         var reason = stopReason()
         while (reason == null) {
-            if (signals.holdUntilNanos > clock.now()) {
-                waiter.waitUntil(endAt) { signals.stop == null && signals.holdUntilNanos > clock.now() }
+            if (!guard.mayTap(clock.now())) {
+                waiter.waitUntil(minOf(clock.now() + NANOS_PER_MS, endAt)) { signals.stop == null }
                 reason = stopReason()
                 continue
             }
-            times[taps++] = clock.now()
+            val sent = clock.now()
+            times[taps++] = sent
             when (tapper.tap()) {
                 // TIMEOUT dihitung sebagai klik: lebih baik kurang satu daripada kelebihan.
                 TapResult.COMPLETED, TapResult.TIMEOUT -> {
@@ -109,8 +107,10 @@ class ClickEngine(
                 }
                 TapResult.REJECTED -> rejectStreak++
             }
+            guard.tapDone(clock.now())
             // Ketukan yang terlambat menggeser jadwal, tidak "dikejar" dengan rentetan rapat.
-            slot = maxOf(slot + plan.gapNanos, clock.now())
+            val base = if (sent - slot > MAX_SLIP) sent else slot
+            slot = maxOf(base + plan.gapNanos, clock.now())
             reason = stopReason()
             if (reason == null) {
                 waiter.waitUntil(minOf(slot, endAt)) { signals.stop == null }
@@ -123,7 +123,13 @@ class ClickEngine(
     companion object {
         const val HARD_MAX_TAPS = 1500
         const val HARD_MAX_NANOS = 30 * NANOS_PER_SEC
-        private const val FIRST_TAP_SPIN = 40 * NANOS_PER_MS
+
+        /**
+         * Sejauh ini sebelum klik pertama thread sudah berputar aktif. Thread yang tidur bisa telat
+         * dibangunkan lebih dari 100 ms saat sistem sibuk, dan inti CPU perlu waktu untuk naik frekuensi.
+         */
+        private const val FIRST_TAP_SPIN = 400 * NANOS_PER_MS
+        private const val MAX_SLIP = 3 * NANOS_PER_MS
         private const val MAX_STREAK = 5
     }
 }

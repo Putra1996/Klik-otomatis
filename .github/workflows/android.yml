@@ -74,6 +74,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 4096M
           disable-animations: false
           script: .github/scripts/audit.sh apk/KlikOtomatis-apk/app-release.apk apk/uji-apk/app-release-androidTest.apk ${{ matrix.api }}
       - uses: actions/upload-artifact@v7

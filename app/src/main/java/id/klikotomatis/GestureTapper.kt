@@ -46,6 +46,10 @@ class GestureTapper(
     }
 
     private companion object {
-        const val TIMEOUT_MS = 500L
+        /**
+         * Ketukan sendiri selesai dalam belasan ms. Kabarnya lewat thread utama yang bisa tertahan, jadi
+         * jangan biarkan itu menahan ketukan berikutnya lama-lama.
+         */
+        const val TIMEOUT_MS = 150L
     }
 }

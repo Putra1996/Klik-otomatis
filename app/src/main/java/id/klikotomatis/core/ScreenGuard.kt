@@ -1,0 +1,67 @@
+package id.klikotomatis.core
+
+/**
+ * Menentukan kapan ketukan boleh dikirim, berdasarkan pemeriksaan layar terakhir.
+ *
+ * Bahayanya: "Beli Sekarang" dan "Buat Pesanan" bisa berada di titik yang sama. Karena itu dalam mode
+ * [strict] ketukan dan pemeriksaan berjalan bergantian: ketukan berikutnya baru dikirim setelah layar
+ * diperiksa ulang *sesudah* ketukan sebelumnya. Supaya aplikasi yang lambat tidak mematikan kecepatan,
+ * penantian ini dibatasi, dan batasnya baru dilonggarkan setelah ada tanda halaman berpindah.
+ */
+class ScreenGuard(private val strict: Boolean, gapNanos: Long) {
+    private val usualWait = minOf(gapNanos, 50 * NANOS_PER_MS)
+
+    @Volatile private var lastTapEnd = NEVER
+    @Volatile private var cleanProbeStart = NEVER
+    @Volatile private var probeSince = NEVER
+    @Volatile private var holdUntil = NEVER
+    @Volatile private var pageChanged = false
+
+    /** Dipanggil setelah tiap ketukan, untuk membangunkan pemeriksa layar. */
+    @Volatile var onTapDone: () -> Unit = {}
+
+    fun tapDone(now: Long) {
+        lastTapEnd = now
+        onTapDone()
+    }
+
+    fun probeStarted(now: Long) {
+        probeSince = now
+    }
+
+    /** [clean]: layar terbaca dan tidak ada tanda checkout. */
+    fun probeEnded(clean: Boolean) {
+        if (clean) cleanProbeStart = probeSince
+        probeSince = NEVER
+    }
+
+    /** Ada halaman atau dialog baru; beri waktu isinya muncul. */
+    fun windowChanged(now: Long) {
+        if (!strict) return
+        pageChanged = true
+        holdUntil = now + SETTLE
+    }
+
+    fun hold(until: Long) {
+        holdUntil = until
+    }
+
+    fun mayTap(now: Long): Boolean {
+        if (now < holdUntil) return false
+        // Aplikasi target tidak menjawab = layarnya macet. Ketukan sekarang hanya menumpuk di antrean
+        // lalu mendarat sekaligus di halaman berikutnya.
+        val since = probeSince
+        if (since != NEVER && now - since in STALL..STALL_MAX) return false
+        val tapEnd = lastTapEnd
+        if (!strict || tapEnd == NEVER || cleanProbeStart >= tapEnd) return true
+        return now - tapEnd >= if (pageChanged) PAGE_WAIT else usualWait
+    }
+
+    private companion object {
+        const val NEVER = Long.MIN_VALUE
+        const val SETTLE = 200 * NANOS_PER_MS
+        const val STALL = 120 * NANOS_PER_MS
+        const val STALL_MAX = 2_000 * NANOS_PER_MS
+        const val PAGE_WAIT = 700 * NANOS_PER_MS
+    }
+}

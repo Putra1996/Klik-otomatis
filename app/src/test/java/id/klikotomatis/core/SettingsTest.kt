@@ -79,4 +79,19 @@ class SettingsTest {
         assertFalse("Buat Pesanan" in s.copy(checkoutStage = CheckoutStage.ORDER_PLACED).activeKeywords)
         assertEquals(emptyList(), s.copy(stopOnCheckout = false).activeKeywords)
     }
+
+    @Test
+    fun `kata yang dipantau mengikuti titik awal`() {
+        val s = ClickSettings(at)
+        assertEquals(CheckoutRules.PAGE_KEYWORDS, CheckoutRules.watchList(s, emptySet()))
+        // Mulai dari keranjang: tombol "Checkout" sudah ada, "Buat Pesanan" tetap harus dipantau.
+        assertEquals(listOf("Buat Pesanan") + CheckoutRules.ORDER_KEYWORDS, CheckoutRules.watchList(s, setOf("Checkout")))
+        // Mulai dari halaman checkout: hanya tanda pesanan dibuat yang tersisa.
+        assertEquals(CheckoutRules.ORDER_KEYWORDS, CheckoutRules.watchList(s, setOf("Checkout", "Buat Pesanan")))
+        assertEquals(
+            CheckoutRules.ORDER_KEYWORDS,
+            CheckoutRules.watchList(s.copy(checkoutStage = CheckoutStage.ORDER_PLACED), emptySet()),
+        )
+        assertEquals(emptyList(), CheckoutRules.watchList(s.copy(stopOnCheckout = false), emptySet()))
+    }
 }

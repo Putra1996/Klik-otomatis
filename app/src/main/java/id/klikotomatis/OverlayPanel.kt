@@ -43,6 +43,7 @@ class OverlayPanel(private val service: ClickerService) {
     var visible = false
         private set
     private var markerShown = false
+    private var markerWanted = true
     private var message: String? = null
 
     /** Waktu monotonic saat ketukan uji terakhir diterima panel. */
@@ -137,8 +138,13 @@ class OverlayPanel(private val service: ClickerService) {
         }
     }
 
-    fun show() {
-        if (visible) return
+    /** @param withMarker false untuk layar uji, yang titik kliknya sudah pasti. */
+    fun show(withMarker: Boolean = true) {
+        markerWanted = withMarker
+        if (visible) {
+            if (withMarker) showMarker() else hideMarker()
+            return
+        }
         visible = true
         message = null
         windows.addView(root, panelParams)
@@ -156,7 +162,7 @@ class OverlayPanel(private val service: ClickerService) {
     }
 
     fun showMarker() {
-        if (!visible || markerShown) return
+        if (!visible || markerShown || !markerWanted) return
         val size = screen()
         val p = store.point ?: PointF(size.x * 0.72f, size.y * 0.78f)
         placeMarker(p.x.coerceIn(0f, size.x - 1f), p.y.coerceIn(0f, size.y - 1f))

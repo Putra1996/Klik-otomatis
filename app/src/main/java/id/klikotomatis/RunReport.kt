@@ -24,6 +24,8 @@ data class RunReport(
     /** Jeda kirim sampai klik diterima, diukur di HP ini sesaat sebelum mulai. */
     val latencyMs: Double,
     val clockErrorMs: Double?,
+    /** Lama satu pemeriksaan layar, yaitu waktu yang diambil dari aplikasi target. */
+    val probeMs: Double? = null,
     /** Jam server yang dikunci untuk run ini. */
     val time: ServerTime? = null,
 ) {
@@ -48,6 +50,7 @@ data class RunReport(
         averageGapMs?.let { append("\nJeda rata-rata ${it.oneDecimal()} ms") }
         append("\nLatensi sentuhan ${latencyMs.oneDecimal()} ms")
         clockErrorMs?.let { append(", jam server ±${it.oneDecimal()} ms") }
+        probeMs?.let { append("\nPemeriksaan layar ${it.oneDecimal()} ms") }
         if (cancelled > 0) append("\n$cancelled ketukan batal karena layar disentuh")
     }
 }

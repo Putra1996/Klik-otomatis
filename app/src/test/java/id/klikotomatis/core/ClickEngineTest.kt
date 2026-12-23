@@ -34,11 +34,12 @@ class ClickEngineTest {
             park = { advance(it + if (oversleepMs == 0L) 0 else random.nextLong(0, ms(oversleepMs))) },
             relax = { advance(20_000) },
         )
-        val engine = ClickEngine(clock, waiter, {
+        var guard = ScreenGuard(strict = false, gapNanos = ms(40))
+        val engine get() = ClickEngine(clock, waiter, {
             taps += now
             advance(ms(random.nextLong(tapMs.first, tapMs.last + 1)))
             result(taps.size)
-        }, signals)
+        }, signals, guard)
 
         fun run(gap: Long, duration: Long? = null, clicks: Int? = null, startIn: Long = 3_000) =
             engine.run(RunPlan(now + ms(startIn), ms(gap), duration?.let { ms(it) }, clicks))
@@ -104,21 +105,72 @@ class ClickEngineTest {
         assertTrue(w.taps.all { it <= at })
     }
 
+    /** Aplikasi tiruan: pemeriksaan layar dimulai setelah tiap ketukan dan makan waktu [probeMs]. */
+    private fun World.probing(probeMs: Long, gap: Long = 40, hitAt: Long = Long.MAX_VALUE) {
+        guard = ScreenGuard(strict = true, gapNanos = ms(gap))
+        guard.onTapDone = {
+            val started = now
+            guard.probeStarted(started)
+            events[started + ms(probeMs)] = {
+                if (now >= hitAt) signals.requestStop(StopReason.CHECKED_OUT) else guard.probeEnded(clean = true)
+            }
+        }
+    }
+
+    @Test
+    fun `pemeriksaan layar yang cepat tidak mengurangi kecepatan`() {
+        val w = World()
+        w.probing(probeMs = 8)
+        assertEquals(75, w.run(gap = 40, duration = 3_000).clicks)
+    }
+
+    @Test
+    fun `aplikasi berat paling banyak melambatkan setengahnya`() {
+        val w = World()
+        w.probing(probeMs = 90)
+        val r = w.run(gap = 40, duration = 3_000)
+        assertTrue(r.clicks in 37..60, "${r.clicks} klik")
+    }
+
+    @Test
+    fun `paling banyak satu ketukan lolos setelah checkout muncul`() {
+        repeat(40) { i ->
+            val w = World(seed = i)
+            val shown = w.now + ms(3_000) + ms(500) + ms(i.toLong())
+            w.probing(probeMs = 10, hitAt = shown)
+            val r = w.run(gap = 40, duration = 5_000)
+            assertEquals(StopReason.CHECKED_OUT, r.reason)
+            assertTrue(w.taps.count { it > shown } <= 1)
+        }
+    }
+
     @Test
     fun `ketukan ditahan saat halaman berpindah lalu lanjut`() {
         val w = World()
+        w.guard = ScreenGuard(strict = true, gapNanos = ms(40))
         val at = w.now + ms(3_000 + 205)
-        w.events[at] = { w.signals.holdUntilNanos = at + ms(150) }
-        val r = w.run(gap = 40, duration = 1_000)
-        assertTrue(w.taps.none { it > at && it < at + ms(150) })
-        assertTrue(w.taps.any { it >= at + ms(150) })
+        w.events[at] = { w.guard.windowChanged(at) }
+        val r = w.run(gap = 40, duration = 2_000)
+        assertTrue(w.taps.none { it > at && it < at + ms(200) })
+        assertTrue(w.taps.any { it >= at + ms(200) })
         assertEquals(StopReason.DURATION, r.reason)
+    }
+
+    @Test
+    fun `halaman yang macet tidak ditumpuki ketukan`() {
+        val w = World()
+        val at = w.now + ms(3_000 + 205)
+        w.events[at] = { w.guard.probeStarted(at) }
+        w.events[at + ms(900)] = { w.guard.probeEnded(clean = true) }
+        w.run(gap = 40, duration = 2_000)
+        assertEquals(3, w.taps.count { it > at && it < at + ms(900) })
+        assertTrue(w.taps.any { it >= at + ms(900) })
     }
 
     @Test
     fun `penahanan tidak melewati batas durasi`() {
         val w = World()
-        w.signals.holdUntilNanos = Long.MAX_VALUE
+        w.guard.hold(Long.MAX_VALUE)
         val start = w.now
         val r = w.run(gap = 40, duration = 1_000)
         assertEquals(StopReason.DURATION, r.reason)

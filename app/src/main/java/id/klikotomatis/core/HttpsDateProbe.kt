@@ -9,7 +9,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
-import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -89,10 +88,8 @@ class HttpsDateProbe(
                 plain.connect(InetSocketAddress(host, 443), TIMEOUT_MS)
                 val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                     .createSocket(plain, host, 443, true) as SSLSocket
+                tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
                 tls.startHandshake()
-                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, tls.session)) {
-                    throw IOException("Sertifikat tidak cocok untuk $host")
-                }
                 return tls
             } catch (e: IOException) {
                 plain.close()

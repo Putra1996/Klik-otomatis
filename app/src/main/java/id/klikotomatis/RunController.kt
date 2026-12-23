@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
+import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickEngine
 import id.klikotomatis.core.ClickSettings
 import id.klikotomatis.core.NANOS_PER_MS
@@ -13,6 +14,7 @@ import id.klikotomatis.core.PreciseWaiter
 import id.klikotomatis.core.RunPlan
 import id.klikotomatis.core.RunSignals
 import id.klikotomatis.core.Schedule
+import id.klikotomatis.core.ScreenGuard
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
 import id.klikotomatis.core.SyncQuality
@@ -66,6 +68,7 @@ class RunController(private val service: ClickerService) {
         settings: ClickSettings,
         point: PointF,
         immediate: Boolean,
+        isTest: Boolean = false,
         onFinished: (RunReport) -> Unit = {},
     ): String? {
         if (phase != Phase.IDLE) return "Masih ada proses yang berjalan."
@@ -73,7 +76,7 @@ class RunController(private val service: ClickerService) {
         if (!power.isInteractive) return "Layar mati."
         if (!immediate) schedulingProblem(settings)?.let { return it }
 
-        service.panel.show()
+        if (isTest) service.panel.show(withMarker = false) else if (!service.panel.visible) service.panel.show()
         service.panel.keepClearOf(point)
         signals = RunSignals()
         note = null
@@ -81,7 +84,12 @@ class RunController(private val service: ClickerService) {
         clickAtServerNanos = if (immediate) null else clickTime(settings, SyncManager.current)
         phase = Phase.ARMED
         service.setVolumeKeyStops(true)
-        Thread({ execute(settings, point, immediate, onFinished) }, "klik").start()
+        val title = when {
+            isTest -> "Uji ${Schedule.format(settings.startAt)}"
+            immediate -> "Mulai langsung"
+            else -> Schedule.format(settings.startAt)
+        }
+        Thread({ execute(settings, point, immediate, title, onFinished) }, "klik").start()
         return null
     }
 
@@ -113,12 +121,18 @@ class RunController(private val service: ClickerService) {
         return Schedule.toEpochNanos(settings.startAt) - oneWay
     }
 
-    private fun execute(settings: ClickSettings, point: PointF, immediate: Boolean, onFinished: (RunReport) -> Unit) {
+    private fun execute(
+        settings: ClickSettings,
+        point: PointF,
+        immediate: Boolean,
+        title: String,
+        onFinished: (RunReport) -> Unit,
+    ) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
         val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "klikotomatis:run")
         wakeLock.acquire(24 * 60 * 60 * 1000L)
         val report = try {
-            perform(settings, point, immediate)
+            perform(settings, point, immediate, title)
         } finally {
             watcher?.stop()
             watcher = null
@@ -135,9 +149,8 @@ class RunController(private val service: ClickerService) {
         }
     }
 
-    private fun perform(settings: ClickSettings, point: PointF, immediate: Boolean): RunReport {
+    private fun perform(settings: ClickSettings, point: PointF, immediate: Boolean, title: String): RunReport {
         val signals = signals
-        val title = if (immediate) "Mulai langsung" else Schedule.format(settings.startAt)
         fun aborted(reason: StopReason) = RunReport(title, 0, 0, reason, null, null, null, 0.0, null)
 
         if (!immediate) {
@@ -150,7 +163,10 @@ class RunController(private val service: ClickerService) {
         signals.stop?.let { return aborted(it) }
         if (latency == null) return aborted(StopReason.GESTURE_FAILED)
 
-        val watcher = ScreenWatcher(service, settings.activeKeywords, signals)
+        // Dalam mode "sampai pesanan dibuat" ketukan memang boleh menembus halaman checkout.
+        val strict = settings.stopOnCheckout && settings.checkoutStage == CheckoutStage.PAGE_OPENED
+        val guard = ScreenGuard(strict, settings.gapMs * NANOS_PER_MS)
+        val watcher = ScreenWatcher(service, settings, signals, guard)
         val baseline = watcher.captureBaseline()
         if (baseline.alreadyVisible.isNotEmpty()) {
             note = "\"${baseline.alreadyVisible.first()}\" sudah ada di layar, jadi diabaikan."
@@ -167,10 +183,11 @@ class RunController(private val service: ClickerService) {
         this.watcher = watcher
         phase = Phase.RUNNING
         val waiter = PreciseWaiter(androidClock)
-        waiter.waitUntil(fireAt - 300 * NANOS_PER_MS) { signals.stop == null }
+        // Pemantau baru bekerja setelah ketukan pertama, supaya T0 tidak berebut thread layar target.
         watcher.start()
+        val tapper = GestureTapper(service, point.x, point.y, settings.touchMs)
 
-        val result = ClickEngine(androidClock, waiter, GestureTapper(service, point.x, point.y, settings.touchMs), signals)
+        val result = ClickEngine(androidClock, waiter, tapper, signals, guard)
             .run(
                 RunPlan(
                     fireAtNanos = fireAt,
@@ -189,6 +206,7 @@ class RunController(private val service: ClickerService) {
             averageGapMs = result.averageGapNanos?.let { it / 1e6 },
             latencyMs = latency / 1e6,
             clockErrorMs = if (immediate) null else time?.let { it.errorAt(androidClock.now()) / 1e6 },
+            probeMs = watcher.typicalProbeMs(),
             time = time,
         )
     }

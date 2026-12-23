@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 
@@ -16,6 +17,8 @@ class ClickerService : AccessibilityService() {
     override fun onServiceConnected() {
         controller = RunController(this)
         panel = OverlayPanel(this)
+        // Tanpa cache, perubahan layar aplikasi lain tidak lagi memblokir thread utama layanan ini.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setCacheEnabled(false)
         instance = this
     }
 

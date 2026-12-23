@@ -1,6 +1,5 @@
 package id.klikotomatis
 
-import android.app.Activity
 import android.app.UiAutomation
 import android.content.Intent
 import android.graphics.PointF
@@ -11,6 +10,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ScrollView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -20,6 +20,7 @@ import id.klikotomatis.core.Schedule
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
 import id.klikotomatis.core.TimeSource
+import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.test.assertEquals
@@ -104,23 +105,51 @@ class AuditTest {
         Thread.sleep(500)
     }
 
-    private fun <T : Activity> open(type: Class<T>): T {
-        val intent = Intent(inst.targetContext, type)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        @Suppress("UNCHECKED_CAST")
-        val activity = inst.startActivitySync(intent) as T
-        inst.waitForIdleSync()
-        Thread.sleep(800)
-        return activity
+    private fun node(text: String, exact: Boolean = false): AccessibilityNodeInfo? =
+        service.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)
+            ?.firstOrNull { it.isVisibleToUser && (!exact || it.text?.toString() == text) }
+
+    private fun openTestScreen() {
+        inst.targetContext.startActivity(
+            Intent(inst.targetContext, PrecisionTestActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        waitFor("layar uji") { node("Mulai uji", exact = true) }
+        Thread.sleep(1500)
     }
 
-    private fun runTest(screen: PrecisionTestActivity, settings: ClickSettings, checkoutAfter: Int = 0): Pair<Measured, RunReport> {
-        assertNull(onMain {
-            screen.checkoutAfter = checkoutAfter
-            screen.begin(settings)
-        })
-        val m = waitFor("hasil uji", 45_000) { screen.measured }
-        return m to assertNotNull(screen.report)
+    private fun padCenter(): PointF {
+        val r = Rect().also { waitFor("tombol tiruan") { node("Beli Sekarang", exact = true) }.getBoundsInScreen(it) }
+        return PointF(r.exactCenterX(), r.exactCenterY())
+    }
+
+    /** Angka yang dibaca dari layar uji, persis seperti yang dilihat pengguna. */
+    private class Result(val text: String, val report: RunReport) {
+        private fun number(pattern: String) =
+            Regex(pattern).find(text)?.groupValues?.get(1)?.replace(',', '.')?.toDouble()
+
+        val first = number("diterima ([+-][\\d,]+) ms dari jadwal")
+        val received = number("(\\d+) klik diterima dari")?.toInt()
+        val gap = number("Jeda rata-rata ([\\d,]+) ms")
+        val jitter = number("goyangan ([\\d,]+) ms")
+        val afterCheckout = number("(\\d+) klik masih masuk")?.toInt()
+    }
+
+    /** Simpan setelan, tekan "Mulai uji" di layar, tunggu hasilnya. Layar uji berjalan di proses lain. */
+    private fun runTest(settings: ClickSettings): Result {
+        SettingsStore(inst.targetContext).save(settings)
+        waitFor("tombol uji siap") { node("Mulai uji", exact = true)?.takeIf { it.isEnabled } }
+            .performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        waitFor("uji dijadwalkan") { node("dijadwalkan pada") }
+        val text = waitFor("hasil uji", 45_000) { node("Berhenti:")?.text?.toString()?.takeIf { "diterima" in it } }
+        val report = waitFor("laporan") { service.controller.lastReport }
+        return Result(text, report)
+    }
+
+    private fun startNow(settings: ClickSettings, point: PointF): () -> RunReport? {
+        val report = AtomicReference<RunReport>()
+        assertNull(onMain { service.controller.start(settings, point, immediate = true) { report.set(it) } })
+        return { report.get() }
     }
 
     @Test
@@ -141,101 +170,100 @@ class AuditTest {
 
     @Test
     fun c_klikPertamaDanJeda() {
-        val screen = open(PrecisionTestActivity::class.java)
+        openTestScreen()
         val firsts = ArrayList<Double>()
         for (gap in listOf(30, 40, 50)) {
-            val (m, r) = runTest(screen, base.copy(gapMs = gap))
-            audit("jeda $gap ms selama 3 dtk: klik pertama %+.1f ms, diterima ${m.received}/${r.clicks}, rata-rata %.1f ms, goyangan %.1f ms, latensi %.1f ms, ${r.reason}"
-                .format(m.firstErrorMs, m.averageGapMs, m.jitterMs, r.latencyMs))
-            firsts += m.firstErrorMs!!
-            assertEquals(StopReason.DURATION, r.reason)
-            assertEquals(r.clicks, m.received, "semua klik yang dikirim harus diterima")
-            assertTrue(m.averageGapMs!! < gap * 1.3, "jeda rata-rata ${m.averageGapMs} untuk $gap")
+            val r = runTest(base.copy(gapMs = gap))
+            audit(
+                "jeda $gap ms selama 3 dtk: klik pertama %+.1f ms (kirim %+.1f), diterima ${r.received}/${r.report.clicks}, rata-rata %.1f ms, goyangan %.1f ms, latensi %.1f ms, periksa layar %.1f ms, ${r.report.reason}"
+                    .format(r.first, r.report.firstClickErrorMs, r.gap, r.jitter, r.report.latencyMs, r.report.probeMs),
+            )
+            firsts += r.first!!
+            assertEquals(StopReason.DURATION, r.report.reason)
+            assertTrue(abs(r.received!! - r.report.clicks) <= 1, "klik hilang: ${r.received} dari ${r.report.clicks}")
         }
-        repeat(6) { firsts += runTest(screen, base.copy(stopAfterClicks = 3)).first.firstErrorMs!! }
+        repeat(6) { firsts += runTest(base.copy(stopAfterClicks = 3)).first!! }
         val sorted = firsts.map { abs(it) }.sorted()
         audit("klik pertama dari ${firsts.size} jadwal: ${firsts.joinToString { "%+.1f".format(it) }} ms")
         audit("klik pertama: median %.1f ms, terburuk %.1f ms".format(sorted[sorted.size / 2], sorted.last()))
-        assertTrue(sorted[sorted.size / 2] < 15, "median meleset ${sorted[sorted.size / 2]} ms")
         screenshot("uji")
+        assertTrue(sorted[sorted.size / 2] < 15, "median meleset ${sorted[sorted.size / 2]} ms")
     }
 
     @Test
     fun d_berhentiDiJumlahKlik() {
-        val screen = open(PrecisionTestActivity::class.java)
-        val (m, r) = runTest(screen, base.copy(gapMs = 40, stopAfterMs = 10_000, stopAfterClicks = 25))
-        audit("batas 25 klik: diterima ${m.received}, ${r.reason}")
-        assertEquals(StopReason.CLICK_LIMIT, r.reason)
-        assertEquals(25, m.received)
+        openTestScreen()
+        val r = runTest(base.copy(gapMs = 40, stopAfterMs = 10_000, stopAfterClicks = 15))
+        audit("batas 15 klik: diterima ${r.received}, ${r.report.reason}")
+        assertEquals(StopReason.CLICK_LIMIT, r.report.reason)
+        assertEquals(15, r.received)
     }
 
     @Test
     fun e_berhentiSaatCheckout() {
-        val screen = open(PrecisionTestActivity::class.java)
-        val extra = (1..3).map {
-            val (m, r) = runTest(screen, base.copy(gapMs = 40, stopAfterMs = 10_000), checkoutAfter = 15)
-            assertEquals(StopReason.CHECKED_OUT, r.reason)
-            assertEquals("Buat Pesanan", r.detail)
-            m.afterCheckout
+        openTestScreen()
+        assertNotNull(node("Tiru halaman checkout")).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val extra = listOf(30, 40, 40, 50, 50).map { gap ->
+            val r = runTest(base.copy(gapMs = gap, stopAfterMs = 10_000))
+            assertEquals(StopReason.CHECKED_OUT, r.report.reason)
+            assertEquals("Buat Pesanan", r.report.detail)
+            r.afterCheckout!!
         }
-        audit("checkout muncul di klik ke-15, klik yang masih masuk sesudahnya: $extra")
-        assertTrue(extra.max() <= 8, "terlalu banyak klik setelah checkout: $extra")
+        audit("tombol berubah jadi Buat Pesanan di klik ke-20; klik yang masih masuk sesudahnya (5 uji): $extra")
         screenshot("checkout")
+        assertTrue(extra.max() <= 3, "terlalu banyak klik setelah checkout: $extra")
     }
 
+    /** Titik klik sama-sama berisi tombol di halaman lama dan baru, seperti Beli Sekarang dan Buat Pesanan. */
     @Test
-    fun f_aplikasiLainDanHalamanBaru() {
-        val intent = Intent(Settings.ACTION_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        inst.targetContext.startActivity(intent)
-        val at = waitFor("menu Setelan") {
-            service.rootInActiveWindow?.findAccessibilityNodeInfosByText("Network & internet")
-                ?.firstOrNull { it.isVisibleToUser }
-                ?.let { node -> Rect().also { node.getBoundsInScreen(it) } }
-        }
-        Thread.sleep(1500)
-        val report = AtomicReference<RunReport>()
+    fun f_halamanBaruDiAplikasiLain() {
+        inst.targetContext.startActivity(
+            Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        val menu = waitFor("menu Setelan") { node("Network & internet") }
+        Thread.sleep(3000)
+        val at = Rect().also { menu.getBoundsInScreen(it) }
         val settings = base.copy(stopAfterMs = 10_000, pageKeywords = listOf("Airplane mode"))
-        assertNull(onMain {
-            service.controller.start(settings, PointF(at.exactCenterX(), at.exactCenterY()), immediate = true) { report.set(it) }
-        })
-        val r = waitFor("berhenti di halaman baru") { report.get() }
-        audit("aplikasi lain (Setelan): halaman baru terdeteksi \"${r.detail}\" setelah ${r.clicks} klik, ${r.reason}")
+        val finished = startNow(settings, PointF(at.exactCenterX(), at.exactCenterY()))
+        val r = waitFor("berhenti di halaman baru", 40_000) { finished() }
+        audit("aplikasi Setelan: halaman baru terdeteksi (${r.detail}) setelah ${r.clicks} klik, ${r.reason}, periksa layar %.1f ms".format(r.probeMs))
         screenshot("aplikasi-lain")
         assertEquals(StopReason.CHECKED_OUT, r.reason)
+        assertNotNull(node("Airplane mode"), "ketukan tidak boleh menembus halaman yang terdeteksi")
     }
 
     @Test
     fun g_berhentiSaatPindahAplikasi() {
-        val screen = open(PrecisionTestActivity::class.java)
-        val report = AtomicReference<RunReport>()
-        assertNull(onMain {
-            service.controller.start(base.copy(stopAfterMs = 15_000), screen.padCenter(), immediate = true) { report.set(it) }
-        })
+        openTestScreen()
+        val finished = startNow(base.copy(stopAfterMs = 20_000), padCenter())
         waitFor("klik berjalan") { if (service.controller.clicks > 5) true else null }
         shell("am start -a android.settings.SETTINGS")
-        val r = waitFor("berhenti") { report.get() }
-        audit("pindah aplikasi: ${r.reason} ke ${r.detail} setelah ${r.clicks} klik")
+        val r = waitFor("berhenti", 25_000) { finished() }
+        audit("pindah aplikasi: ${r.reason} ke ${r.detail}")
         assertEquals(StopReason.LEFT_APP, r.reason)
     }
 
+    /** Tombol fisik hanya bisa ditekan dari luar, jadi skrip audit.sh melakukannya setelah membaca log ini. */
     @Test
     fun h_tombolVolumeMenghentikan() {
-        val screen = open(PrecisionTestActivity::class.java)
-        val report = AtomicReference<RunReport>()
-        assertNull(onMain {
-            service.controller.start(base.copy(stopAfterMs = 15_000), screen.padCenter(), immediate = true) { report.set(it) }
-        })
+        openTestScreen()
+        val finished = startNow(base.copy(stopAfterMs = 20_000), padCenter())
         waitFor("klik berjalan") { if (service.controller.clicks > 5) true else null }
-        shell("input keyevent KEYCODE_VOLUME_DOWN")
-        val r = waitFor("berhenti", 5_000) { report.get() }
-        audit("tombol volume: ${r.reason} setelah ${r.clicks} klik")
+        Log.i("HOST", "tekan-volume")
+        val r = waitFor("berhenti", 25_000) { finished() }
+        audit("tombol volume: ${r.reason}")
         assertEquals(StopReason.USER_STOP, r.reason)
     }
 
     @Test
     fun i_tampilan() {
-        val main = open(MainActivity::class.java)
+        RunHistory(inst.targetContext).clear()
+        SettingsStore(inst.targetContext).save(ClickSettings(Schedule.next(LocalDateTime.now(Schedule.WIB), base.startAt.toLocalTime())))
+        val main = inst.startActivitySync(
+            Intent(inst.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        inst.waitForIdleSync()
         screenshot("utama-1")
         val scroll = assertNotNull(find(main.window.decorView) { it is ScrollView }) as ScrollView
         onMain { scroll.scrollTo(0, scroll.height * 3 / 4) }

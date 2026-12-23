@@ -36,6 +36,11 @@
         <activity
             android:name=".PrecisionTestActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:process=":uji" />
+
+        <receiver
+            android:name=".TestBridge"
             android:exported="false" />
 
         <service

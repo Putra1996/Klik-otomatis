@@ -13,6 +13,22 @@ object CheckoutRules {
     private const val MAX_EXTRA_CHARS = 24
     private val spaces = Regex("\\s+")
 
+    /**
+     * Kata kunci yang perlu dipantau. Tiap kata menambah kerja di aplikasi target, jadi kata "pesanan
+     * dibuat" hanya ikut kalau sebagian tanda halaman checkout sudah ada di layar sejak awal, misalnya
+     * saat mulai dari keranjang (ada tombol "Checkout") atau dari halaman checkout itu sendiri.
+     */
+    fun watchList(settings: ClickSettings, alreadyVisible: Set<String>): List<String> {
+        if (!settings.stopOnCheckout) return emptyList()
+        val page = settings.pageKeywords - alreadyVisible
+        val order = settings.orderKeywords - alreadyVisible
+        return when {
+            settings.checkoutStage == CheckoutStage.ORDER_PLACED -> order
+            page.size == settings.pageKeywords.size && page.isNotEmpty() -> page
+            else -> page + order
+        }
+    }
+
     fun parseKeywords(text: String): List<String> =
         text.split(',', '\n').map { it.trim() }.filter { it.length >= 3 }.distinctBy { it.lowercase() }
 
