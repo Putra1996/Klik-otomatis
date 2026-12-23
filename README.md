@@ -25,7 +25,7 @@ Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah.
 
 Di HP Xiaomi, Oppo, Vivo, Realme, dan sejenisnya, izinkan juga mulai otomatis dan jalan di latar belakang lewat setelan bawaan HP.
 
-SHA-256 APK 1.1.0: `c14598a15a34b78910ceceee26940858b1d19d609167b376bdbe2ea8449193cc`
+SHA-256 APK 1.1.0: `e6dd0d15deaf46f04f4964dad90117e71bf9cebee7448d0bcc9b97241d5a0546`
 
 Hash itu dicetak ulang di setiap proses Actions. APK dari kode yang sama selalu menghasilkan hash yang sama.
 

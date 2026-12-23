@@ -41,6 +41,12 @@ android {
     }
     testBuildType = "release"
 
+    // Blok ini dienkripsi dengan kunci acak di tiap build, sehingga hash APK selalu berubah.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
