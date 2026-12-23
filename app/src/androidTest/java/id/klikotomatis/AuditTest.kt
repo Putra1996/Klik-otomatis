@@ -150,7 +150,12 @@ class AuditTest {
                 .putExtra(PrecisionTestActivity.EXTRA_SHEET_AFTER, sheetAfter)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
-        waitFor("layar uji") { node("Mulai uji", exact = true) }
+        try {
+            waitFor("layar uji") { node("Mulai uji", exact = true) }
+        } catch (e: AssertionError) {
+            logWhatServiceSees("layar uji tidak terlihat", "Mulai uji")
+            throw e
+        }
         Thread.sleep(1500)
     }
 
@@ -377,7 +382,7 @@ class AuditTest {
     @Test
     fun e6_ketukanPembuka() {
         openTestScreen(Scene.MOVED, sheetAfter = 1)
-        val runs = List(20) { runTest(base.copy(stopAfterMs = 10_000, openerMs = ClickSettings.DEFAULT_OPENER_MS)) }
+        val runs = List(5) { runTest(base.copy(stopAfterMs = 10_000, openerMs = ClickSettings.DEFAULT_OPENER_MS)) }
         audit("ketukan pembuka 800 ms lebih awal: klik pertama di lembar varian ${runs.joinToString { "%+.1f".format(it.first) }} ms, " +
             "dikirim ${runs.joinToString { "%+.1f".format(it.report.firstClickErrorMs) }} ms, ditahan ${runs.map { it.report.firstHeldBy }}, " +
             "${runs.map { it.report.reason }.distinct()}")

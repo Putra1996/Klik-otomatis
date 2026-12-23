@@ -14,7 +14,7 @@ adb logcat -c
     adb shell "sendevent $keys 1 114 1; sendevent $keys 0 0 0; sleep 0.1; sendevent $keys 1 114 0; sendevent $keys 0 0 0" </dev/null
   done ) &
 helper=$!
-adb shell am instrument -w -r -e class id.klikotomatis.AuditTest#e6_ketukanPembuka id.klikotomatis.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentasi.txt"
+adb shell am instrument -w -r id.klikotomatis.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentasi.txt"
 kill $helper 2>/dev/null
 # Proses dimatikan saat menunggu, lalu layanannya dihidupkan lagi oleh sistem: tinggal catatan jadwal yang tersisa.
 adb shell am force-stop id.klikotomatis
