@@ -1,0 +1,73 @@
+package id.klikotomatis
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Intent
+import android.content.res.Configuration
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+
+class ClickerService : AccessibilityService() {
+    lateinit var controller: RunController
+        private set
+    lateinit var panel: OverlayPanel
+        private set
+
+    override fun onServiceConnected() {
+        controller = RunController(this)
+        panel = OverlayPanel(this)
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && ::controller.isInitialized) {
+            controller.onWindowChanged(event.packageName?.toString())
+        }
+    }
+
+    override fun onInterrupt() = Unit
+
+    /** Tombol volume = rem darurat, hanya selama proses klik berlangsung. */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val volume = event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        if (!volume || controller.phase != RunController.Phase.RUNNING) return false
+        controller.stop()
+        return true
+    }
+
+    fun setVolumeKeyStops(enabled: Boolean) {
+        val info = serviceInfo ?: return
+        val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        info.flags = if (enabled) info.flags or flag else info.flags and flag.inv()
+        serviceInfo = info
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::panel.isInitialized) panel.onScreenChanged()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        shutDown()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        shutDown()
+        super.onDestroy()
+    }
+
+    private fun shutDown() {
+        if (instance !== this) return
+        instance = null
+        controller.stop()
+        panel.hide()
+    }
+
+    companion object {
+        /** Hanya diisi selama layanan aktif dan terhubung ke sistem. Dibaca dari thread utama. */
+        @Volatile
+        var instance: ClickerService? = null
+            private set
+    }
+}

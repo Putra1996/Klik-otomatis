@@ -1,0 +1,186 @@
+package id.klikotomatis.core
+
+import kotlin.math.abs
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class ClickEngineTest {
+    private fun ms(v: Long) = v * NANOS_PER_MS
+
+    /** Dunia dengan waktu tiruan: tidur bisa kebablasan, ketukan makan waktu acak. */
+    private inner class World(seed: Int = 1, val oversleepMs: Long = 0, val tapMs: LongRange = 14L..20L) {
+        val random = Random(seed)
+        var now = ms(10_000)
+        val clock = MonoClock { now }
+        val signals = RunSignals()
+        val taps = ArrayList<Long>()
+        var result: (Int) -> TapResult = { TapResult.COMPLETED }
+        val events = sortedMapOf<Long, () -> Unit>()
+
+        private fun advance(by: Long) {
+            val end = now + by
+            while (events.isNotEmpty() && events.firstKey() <= end) {
+                val at = events.firstKey()
+                now = maxOf(now, at)
+                events.remove(at)!!.invoke()
+            }
+            now = maxOf(now, end)
+        }
+
+        val waiter = PreciseWaiter(
+            clock,
+            park = { advance(it + if (oversleepMs == 0L) 0 else random.nextLong(0, ms(oversleepMs))) },
+            relax = { advance(20_000) },
+        )
+        val engine = ClickEngine(clock, waiter, {
+            taps += now
+            advance(ms(random.nextLong(tapMs.first, tapMs.last + 1)))
+            result(taps.size)
+        }, signals)
+
+        fun run(gap: Long, duration: Long? = null, clicks: Int? = null, startIn: Long = 3_000) =
+            engine.run(RunPlan(now + ms(startIn), ms(gap), duration?.let { ms(it) }, clicks))
+    }
+
+    @Test
+    fun `ketukan pertama tepat waktu walau thread terlambat bangun`() {
+        repeat(200) { seed ->
+            val w = World(seed, oversleepMs = 18)
+            val target = w.now + ms(3_000)
+            w.run(gap = 40, clicks = 1)
+            assertTrue(abs(w.taps.first() - target) < ms(1), "meleset ${(w.taps.first() - target) / 1e6} ms")
+        }
+    }
+
+    @Test
+    fun `jeda 30 40 50 ms tidak bergeser`() {
+        for (gap in listOf(30L, 40L, 50L)) {
+            val w = World()
+            val target = w.now + ms(3_000)
+            w.run(gap, clicks = 100)
+            w.taps.forEachIndexed { i, t ->
+                assertTrue(abs(t - (target + ms(gap) * i)) < ms(1), "ketukan $i pada jeda $gap")
+            }
+        }
+    }
+
+    @Test
+    fun `berhenti tepat di jumlah klik`() {
+        for (n in listOf(1, 7, 120)) {
+            val w = World()
+            val r = w.run(gap = 40, clicks = n)
+            assertEquals(n, w.taps.size)
+            assertEquals(n, r.clicks)
+            assertEquals(StopReason.CLICK_LIMIT, r.reason)
+        }
+    }
+
+    @Test
+    fun `berhenti setelah durasi`() {
+        for (d in listOf(3_000L, 5_000L)) {
+            val w = World()
+            val r = w.run(gap = 40, duration = d)
+            assertEquals(StopReason.DURATION, r.reason)
+            assertEquals((d / 40).toInt(), r.clicks)
+            assertTrue(w.taps.last() - w.taps.first() < ms(d))
+        }
+    }
+
+    @Test
+    fun `aturan pertama yang terpenuhi menang`() {
+        assertEquals(StopReason.CLICK_LIMIT, World().run(gap = 40, duration = 5_000, clicks = 10).reason)
+        assertEquals(StopReason.DURATION, World().run(gap = 40, duration = 1_000, clicks = 500).reason)
+    }
+
+    @Test
+    fun `tidak ada ketukan lagi setelah checkout terdeteksi`() {
+        val w = World()
+        val at = w.now + ms(3_000 + 517)
+        w.events[at] = { w.signals.requestStop(StopReason.CHECKED_OUT) }
+        val r = w.run(gap = 40, duration = 5_000)
+        assertEquals(StopReason.CHECKED_OUT, r.reason)
+        assertTrue(w.taps.all { it <= at })
+    }
+
+    @Test
+    fun `ketukan ditahan saat halaman berpindah lalu lanjut`() {
+        val w = World()
+        val at = w.now + ms(3_000 + 205)
+        w.events[at] = { w.signals.holdUntilNanos = at + ms(150) }
+        val r = w.run(gap = 40, duration = 1_000)
+        assertTrue(w.taps.none { it > at && it < at + ms(150) })
+        assertTrue(w.taps.any { it >= at + ms(150) })
+        assertEquals(StopReason.DURATION, r.reason)
+    }
+
+    @Test
+    fun `penahanan tidak melewati batas durasi`() {
+        val w = World()
+        w.signals.holdUntilNanos = Long.MAX_VALUE
+        val start = w.now
+        val r = w.run(gap = 40, duration = 1_000)
+        assertEquals(StopReason.DURATION, r.reason)
+        assertEquals(0, r.clicks)
+        assertTrue(w.now - start < ms(4_010))
+    }
+
+    @Test
+    fun `dibatalkan sebelum mulai berarti nol ketukan`() {
+        val w = World()
+        w.events[w.now + ms(1_000)] = { w.signals.requestStop(StopReason.USER_STOP) }
+        val r = w.run(gap = 40, duration = 5_000)
+        assertEquals(StopReason.USER_STOP, r.reason)
+        assertEquals(0, w.taps.size)
+    }
+
+    @Test
+    fun `HP lambat melambat tanpa rentetan rapat`() {
+        val w = World(tapMs = 45L..70L)
+        val r = w.run(gap = 30, clicks = 40)
+        val gaps = w.taps.zipWithNext { a, b -> b - a }
+        assertTrue(gaps.all { it >= ms(45) })
+        assertEquals(40, r.clicks)
+    }
+
+    @Test
+    fun `sentuhan jari menghentikan klik dan ketukan batal tidak dihitung`() {
+        val held = World().apply { result = { TapResult.CANCELLED } }
+        val r = held.run(gap = 40, duration = 5_000)
+        assertEquals(StopReason.TOUCH_CONFLICT, r.reason)
+        assertEquals(0, r.clicks)
+
+        val brushed = World().apply { result = { if (it == 3) TapResult.CANCELLED else TapResult.COMPLETED } }
+        val r2 = brushed.run(gap = 40, clicks = 10)
+        assertEquals(10, r2.clicks)
+        assertEquals(1, r2.cancelled)
+    }
+
+    @Test
+    fun `layanan mati dilaporkan`() {
+        val w = World().apply { result = { TapResult.REJECTED } }
+        assertEquals(StopReason.GESTURE_FAILED, w.run(gap = 40, duration = 5_000).reason)
+    }
+
+    @Test
+    fun `rem darurat membatasi semuanya`() {
+        val r = World().run(gap = 20, clicks = null, duration = null)
+        assertEquals(StopReason.HARD_LIMIT, r.reason)
+        assertTrue(r.clicks <= ClickEngine.HARD_MAX_TAPS)
+    }
+
+    @Test
+    fun `penunggu presisi di jam sungguhan`() {
+        val clock = MonoClock { System.nanoTime() }
+        val waiter = PreciseWaiter(clock)
+        val errors = (1..60).map {
+            val t = clock.now() + ms(23)
+            waiter.waitUntil(t) { true }
+            (clock.now() - t) / 1e6
+        }.sorted()
+        println("AUDIT penunggu di JVM: median %.3f ms, p95 %.3f ms".format(errors[30], errors[56]))
+        assertTrue(errors.first() >= 0)
+        assertTrue(errors[30] < 1.0)
+    }
+}

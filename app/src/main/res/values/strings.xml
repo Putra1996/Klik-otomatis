@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Klik Otomatis</string>
+    <string name="service_description">Mengetuk titik yang Anda pilih pada waktu yang Anda tentukan.\n\nSelama proses klik, layanan memeriksa apakah kata kunci checkout (misalnya "Buat Pesanan") muncul di layar supaya bisa berhenti sendiri. Teks layar tidak disimpan dan tidak dikirim ke mana pun.</string>
+</resources>

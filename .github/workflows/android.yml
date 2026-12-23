@@ -7,18 +7,86 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  probe:
+  build:
+    name: Uji logika dan bangun APK
     runs-on: ubuntu-latest
     steps:
-      - name: Periksa header waktu Shopee
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Uji, lint, dan bangun
+        env:
+          LIVE_TIME: "1"
         run: |
-          for m in "-I" "-sS -o /dev/null -D -"; do
-            for u in https://shopee.co.id/ https://shopee.co.id/robots.txt https://mall.shopee.co.id/ https://shopee.co.id/api/v4/pages/get_homepage_category_list https://cf.shopee.co.id/; do
-              out=$(curl -sS $m -m 10 "$u" 2>&1 | tr -d '\r' | grep -iE '^(HTTP|date|age|server|via|x-cache|connection|cache-control|curl)' | tr '\n' '|')
-              echo "::notice title=probe::$m $u => $out"
-            done
-          done
-      - name: Info runner
+          set -o pipefail
+          ./gradlew --no-daemon :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease :app:assembleReleaseAndroidTest 2>&1 | tee build.log
+      - name: Ringkasan
+        if: always()
         run: |
-          echo "::notice title=env::kvm=$(ls -l /dev/kvm 2>&1) java=$(java -version 2>&1 | head -1) gradle=$(gradle --version 2>/dev/null | grep ^Gradle) platforms=$(ls $ANDROID_HOME/platforms | tr '\n' ' ') bt=$(ls $ANDROID_HOME/build-tools | tr '\n' ' ')"
+          esc() { sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
+          echo "::notice title=angka uji logika::$(grep -h 'AUDIT' build.log | esc)"
+          grep -qE 'BUILD SUCCESSFUL' build.log || echo "::error title=build::$(grep -E '^e: |^w: |error:|FAILED|went wrong|Error|AssertionError|What|>' build.log | head -60 | head -c 6000 | esc)"
+          if [ -f app/build/reports/lint-results-release.txt ]; then
+            echo "::notice title=lint::$(tail -c 5000 app/build/reports/lint-results-release.txt | esc)"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: KlikOtomatis-apk
+          path: app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: uji-apk
+          path: app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+          retention-days: 3
+
+  audit:
+    name: Audit di Android API ${{ matrix.api }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write # SEMENTARA: untuk mengekspor tangkapan layar
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34, 36]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: apk
+      - name: Aktifkan KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: .github/scripts/audit.sh apk/KlikOtomatis-apk/app-release.apk apk/uji-apk/app-release-androidTest.apk ${{ matrix.api }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: audit-api-${{ matrix.api }}
+          path: audit/
+      - name: Ekspor sementara
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp apk/KlikOtomatis-apk/app-release.apk audit/
+          tar czf a.tgz audit
+          base64 -w0 a.tgz | jq -Rs '{encoding:"base64",content:.}' > b.json
+          echo "::notice title=blob ${{ matrix.api }}::$(gh api repos/${{ github.repository }}/git/blobs --input b.json --jq .sha)"

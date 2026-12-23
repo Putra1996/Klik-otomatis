@@ -1,0 +1,82 @@
+package id.klikotomatis.core
+
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.util.TimeZone
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SettingsTest {
+    private val originalZone = TimeZone.getDefault()
+    private val at = LocalDateTime.of(2026, 9, 30, 11, 59, 59, 858_000_000)
+
+    @AfterTest
+    fun restore() = TimeZone.setDefault(originalZone)
+
+    @Test
+    fun `format waktu sesuai permintaan`() {
+        assertEquals("30-09-2026 || 11:59:59.858", Schedule.format(at))
+        assertEquals(at, Schedule.parse("30-09-2026 || 11:59:59.858"))
+    }
+
+    @Test
+    fun `jadwal selalu WIB walau zona HP berbeda`() {
+        for (zone in listOf("Asia/Jayapura", "America/New_York", "UTC")) {
+            TimeZone.setDefault(TimeZone.getTimeZone(zone))
+            // 11:59:59.858 WIB = 04:59:59.858 UTC
+            assertEquals(1_790_744_399_858_000_000L, Schedule.toEpochNanos(at))
+            assertEquals(at, Schedule.fromEpochNanos(1_790_744_399_858_000_000L))
+            assertEquals("11:59:59.858", Schedule.formatClock(1_790_744_399_858_000_000L))
+        }
+    }
+
+    @Test
+    fun `jadwal berikutnya pindah ke besok kalau hari ini sudah lewat`() {
+        val t = LocalTime.of(23, 59, 59, 858_000_000)
+        val now = LocalDateTime.of(2026, 12, 31, 23, 59, 59, 900_000_000)
+        assertEquals(LocalDateTime.of(2027, 1, 1, 23, 59, 59, 858_000_000), Schedule.next(now, t))
+        assertEquals(LocalDateTime.of(2026, 12, 31, 23, 59, 59, 858_000_000), Schedule.next(now.minusSeconds(1), t))
+    }
+
+    @Test
+    fun `hitung mundur`() {
+        assertEquals("00:00:00", Schedule.formatRemaining(-5))
+        assertEquals("00:00:01", Schedule.formatRemaining(1))
+        assertEquals("1 hr 01:01:01", Schedule.formatRemaining((86400L + 3661) * NANOS_PER_SEC))
+    }
+
+    @Test
+    fun `setelan tidak aman ditolak`() {
+        val ok = ClickSettings(at)
+        assertNull(ok.problem())
+        for (gap in listOf(30, 40, 50)) assertNull(ok.copy(gapMs = gap).problem())
+        assertNotNull(ok.copy(gapMs = 5).problem())
+        assertNotNull(ok.copy(stopAfterMs = null, stopAfterClicks = null).problem())
+        assertNotNull(ok.copy(stopAfterMs = 60_000).problem())
+        assertNotNull(ok.copy(stopAfterClicks = 0).problem())
+        assertNotNull(ok.copy(pageKeywords = emptyList(), orderKeywords = emptyList()).problem())
+        for (gap in ClickSettings.GAP_RANGE) assertTrue(ok.copy(gapMs = gap).touchMs < gap)
+    }
+
+    @Test
+    fun `kata kunci checkout`() {
+        assertTrue(CheckoutRules.matches("Buat Pesanan", "Buat Pesanan"))
+        assertTrue(CheckoutRules.matches("  BUAT\n pesanan (1) ", "Buat Pesanan"))
+        assertFalse(CheckoutRules.matches("Beli Sekarang", "Buat Pesanan"))
+        assertFalse(CheckoutRules.matches(null, "Buat Pesanan"))
+        assertFalse(
+            CheckoutRules.matches("Buat pesanan sebelum jam 12 untuk dikirim hari ini, syarat berlaku", "Buat Pesanan"),
+        )
+        assertEquals(listOf("Buat Pesanan", "Bayar"), CheckoutRules.parseKeywords(" Buat Pesanan, ,buat pesanan\nBayar,ab"))
+
+        val s = ClickSettings(at)
+        assertTrue("Buat Pesanan" in s.activeKeywords)
+        assertFalse("Buat Pesanan" in s.copy(checkoutStage = CheckoutStage.ORDER_PLACED).activeKeywords)
+        assertEquals(emptyList(), s.copy(stopOnCheckout = false).activeKeywords)
+    }
+}

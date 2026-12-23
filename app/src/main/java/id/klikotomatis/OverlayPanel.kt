@@ -1,0 +1,416 @@
+package id.klikotomatis
+
+import android.annotation.SuppressLint
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.PointF
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.ContextThemeWrapper
+import android.view.Display
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import id.klikotomatis.RunController.Phase
+import id.klikotomatis.core.NANOS_PER_MS
+import id.klikotomatis.core.Schedule
+import id.klikotomatis.core.SyncQuality
+
+/**
+ * Panel kontrol dan penanda titik klik yang melayang di atas aplikasi lain. Hanya dari thread utama,
+ * kecuali anggota yang ditandai volatile.
+ *
+ * Memakai `TYPE_ACCESSIBILITY_OVERLAY`: tidak butuh izin "tampil di atas aplikasi lain", dan sentuhan
+ * di bawahnya tidak diblokir aturan untrusted touch Android 12+.
+ */
+@SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+class OverlayPanel(private val service: ClickerService) {
+    private val ui = Ui(ContextThemeWrapper(service, R.style.AppTheme))
+    private val windows = service.getSystemService(WindowManager::class.java)
+    private val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+    private val handler = Handler(Looper.getMainLooper())
+    private val store = SettingsStore(service)
+    private val controller get() = service.controller
+
+    var visible = false
+        private set
+    private var markerShown = false
+    private var message: String? = null
+
+    /** Waktu monotonic saat ketukan uji terakhir diterima panel. */
+    @Volatile
+    var latencyTouchUp = 0L
+
+    @Volatile
+    private var latencyTest = false
+
+    private val clock = ui.digits("--:--:--.---", 22f, ui.color(R.color.panel_ink))
+    private val status = ui.text("", 13f, ui.color(R.color.panel_muted)).apply { maxLines = 4 }
+    private val header = ui.row()
+    private val startButton = panelButton("Mulai", R.color.panel_accent) { start(immediate = false) }
+    private val nowButton = panelButton("Langsung", R.color.panel_button) { start(immediate = true) }
+    private val checkButton = panelButton("Cek teks", R.color.panel_button) { checkText() }
+    private val stopButton = panelButton("Batal", R.color.panel_stop) {}
+    private val root = buildPanel()
+    private val marker = MarkerView(ui)
+
+    private val panelParams = params().apply {
+        width = ui.dp(264)
+        x = ui.dp(12)
+        y = ui.dp(72)
+    }
+    private val markerParams = params().apply {
+        width = ui.dp(MARKER_DP)
+        height = ui.dp(MARKER_DP)
+    }
+
+    private fun params() = WindowManager.LayoutParams(
+        WRAP,
+        WRAP,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.LEFT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
+    private fun panelButton(label: String, fill: Int, onClick: () -> Unit): TextView =
+        ui.text(label, 14f, ui.color(R.color.panel_ink), bold = true).apply {
+            gravity = Gravity.CENTER
+            minHeight = ui.dp(44)
+            background = ui.rounded(ui.color(fill), 10)
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun buildPanel(): LinearLayout {
+        header.addView(clock, weight())
+        header.addView(
+            ui.text("✕", 18f, ui.color(R.color.panel_muted)).apply {
+                gravity = Gravity.CENTER
+                contentDescription = "Tutup panel"
+                minWidth = ui.dp(40)
+                minHeight = ui.dp(40)
+                setOnClickListener {
+                    controller.stop()
+                    hide()
+                }
+            },
+        )
+        clock.setOnTouchListener(::onHeaderTouch)
+
+        // Bereaksi saat jari menyentuh, bukan saat diangkat: ketukan otomatis berikutnya bisa
+        // membatalkan sentuhan jari sebelum sempat menjadi "klik".
+        stopButton.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) controller.stop()
+            true
+        }
+
+        val gap = ui.dp(6)
+        fun cell() = weight().apply { marginEnd = gap }
+        val buttons = ui.row().apply {
+            addView(startButton, cell())
+            addView(nowButton, cell())
+            addView(checkButton, weight())
+            addView(stopButton, weight())
+        }
+        return ui.column().apply {
+            setPadding(ui.dp(14), ui.dp(8), ui.dp(10), ui.dp(12))
+            background = ui.rounded(ui.color(R.color.panel), 16)
+            addView(header, full())
+            addView(status, full().apply { bottomMargin = ui.dp(10) })
+            addView(buttons, full())
+        }
+    }
+
+    fun show() {
+        if (visible) return
+        visible = true
+        message = null
+        windows.addView(root, panelParams)
+        showMarker()
+        SyncManager.syncIfOlderThan(60)
+        tick.run()
+    }
+
+    fun hide() {
+        if (!visible) return
+        visible = false
+        handler.removeCallbacks(tick)
+        hideMarker()
+        windows.removeViewImmediate(root)
+    }
+
+    fun showMarker() {
+        if (!visible || markerShown) return
+        val size = screen()
+        val p = store.point ?: PointF(size.x * 0.72f, size.y * 0.78f)
+        placeMarker(p.x.coerceIn(0f, size.x - 1f), p.y.coerceIn(0f, size.y - 1f))
+        markerParams.flags = markerParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        windows.addView(marker, markerParams)
+        markerShown = true
+    }
+
+    /** Dilepas total sebelum klik pertama supaya tidak ada apa pun di atas tombol target. */
+    fun hideMarker() {
+        if (!markerShown) return
+        markerShown = false
+        windows.removeViewImmediate(marker)
+    }
+
+    private fun placeMarker(x: Float, y: Float) {
+        markerParams.x = (x - markerParams.width / 2f).toInt()
+        markerParams.y = (y - markerParams.height / 2f).toInt()
+    }
+
+    /** Titik klik dalam koordinat layar. */
+    fun targetPoint(): PointF {
+        val at = IntArray(2)
+        marker.getLocationOnScreen(at)
+        return PointF(at[0] + marker.width / 2f, at[1] + marker.height / 2f)
+    }
+
+    fun rotation(): Int = display.rotation
+
+    private fun screen(): Point = Point().also {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = windows.maximumWindowMetrics.bounds
+            it.set(b.width(), b.height())
+        } else {
+            @Suppress("DEPRECATION")
+            display.getRealSize(it)
+        }
+    }
+
+    fun onScreenChanged() {
+        if (!visible) return
+        val size = screen()
+        panelParams.x = panelParams.x.coerceIn(0, (size.x - root.width).coerceAtLeast(0))
+        panelParams.y = panelParams.y.coerceIn(0, (size.y - root.height).coerceAtLeast(0))
+        windows.updateViewLayout(root, panelParams)
+        if (markerShown) {
+            hideMarker()
+            showMarker()
+        }
+    }
+
+    /** Pindahkan panel kalau menutupi titik klik. */
+    fun keepClearOf(point: PointF) {
+        val at = IntArray(2)
+        root.getLocationOnScreen(at)
+        val margin = ui.dp(16)
+        val height = maxOf(root.height, ui.dp(180))
+        val area = Rect(at[0], at[1], at[0] + panelParams.width, at[1] + height)
+        area.inset(-margin, -margin)
+        if (!area.contains(point.x.toInt(), point.y.toInt())) return
+        val size = screen()
+        panelParams.y = if (point.y > size.y / 2) ui.dp(72) else size.y - height - ui.dp(96)
+        windows.updateViewLayout(root, panelParams)
+    }
+
+    private var grabX = 0f
+    private var grabY = 0f
+
+    private fun onHeaderTouch(view: View, e: MotionEvent): Boolean {
+        if (latencyTest) {
+            if (e.actionMasked == MotionEvent.ACTION_UP) latencyTouchUp = androidClock.now()
+            return true
+        }
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                grabX = e.rawX - panelParams.x
+                grabY = e.rawY - panelParams.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val size = screen()
+                panelParams.x = (e.rawX - grabX).toInt().coerceIn(0, (size.x - root.width).coerceAtLeast(0))
+                panelParams.y = (e.rawY - grabY).toInt().coerceIn(0, (size.y - root.height).coerceAtLeast(0))
+                windows.updateViewLayout(root, panelParams)
+            }
+            MotionEvent.ACTION_UP -> view.performClick()
+        }
+        return true
+    }
+
+    /** @return titik di panel yang aman diketuk, atau null kalau panel tidak tampil. */
+    fun beginLatencyTest(): PointF? {
+        if (!visible || clock.width == 0) return null
+        latencyTest = true
+        val at = IntArray(2)
+        clock.getLocationOnScreen(at)
+        return PointF(at[0] + clock.width / 2f, at[1] + clock.height / 2f)
+    }
+
+    fun endLatencyTest() {
+        latencyTest = false
+    }
+
+    private fun start(immediate: Boolean) {
+        val point = targetPoint()
+        store.point = point
+        message = controller.start(store.load(), point, immediate)
+        if (message == null) {
+            // Penanda tetap terlihat selama menunggu, tapi tidak bisa tergeser tanpa sengaja.
+            markerParams.flags = markerParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            if (markerShown) windows.updateViewLayout(marker, markerParams)
+        }
+        render()
+    }
+
+    /** Buktikan kata kunci checkout benar-benar terbaca di layar yang sedang terbuka. */
+    private fun checkText() {
+        val words = store.load().let { (it.pageKeywords + it.orderKeywords).distinct() }
+        val window = service.rootInActiveWindow
+        val found = if (window == null) emptyList() else words.filter { ScreenWatcher.isVisible(window, it) }
+        message = when {
+            window == null -> "Layar ini tidak bisa dibaca. Pakai batas durasi atau jumlah klik."
+            found.isEmpty() -> "Tidak ada kata kunci checkout di layar ini."
+            else -> "Terbaca: ${found.joinToString { "\"$it\"" }}"
+        }
+        render()
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!visible) return
+            render()
+            // Saat klik berjalan thread utama dibiarkan longgar.
+            handler.postDelayed(this, if (controller.phase == Phase.RUNNING) 200 else 47)
+        }
+    }
+
+    private fun render() {
+        val time = SyncManager.current
+        val now = androidClock.now()
+        clock.text = if (time == null) "--:--:--.---" else Schedule.formatClock(time.serverNanos(now))
+
+        val phase = controller.phase
+        val idle = phase == Phase.IDLE
+        startButton.show(idle)
+        nowButton.show(idle)
+        checkButton.show(idle)
+        stopButton.show(!idle)
+        stopButton.text = if (phase == Phase.RUNNING) "STOP (atau tombol volume)" else "Batal"
+
+        val problem = message
+        status.setTextColor(ui.color(if (idle && problem != null) R.color.panel_warn else R.color.panel_muted))
+        status.text = when {
+            !idle && controller.clicks > 0 -> "Mengetuk: ${controller.clicks} klik"
+            !idle -> {
+                val at = controller.clickAtServerNanos
+                val head = if (at == null || time == null) {
+                    "Bersiap…"
+                } else {
+                    "Mulai ${Schedule.formatClock(at)}\n${Schedule.formatRemaining(at - time.serverNanos(now))} lagi"
+                }
+                controller.note?.let { "$head\n$it" } ?: head
+            }
+            problem != null -> problem
+            controller.lastReport != null -> controller.lastReport!!.shortText()
+            else -> idleText()
+        }
+        if (idle) SyncManager.syncIfOlderThan(240)
+    }
+
+    private fun idleText(): String {
+        val s = store.load()
+        return "Jadwal ${Schedule.format(s.startAt)}\nSeret penanda ke tombol, lalu Mulai. ${syncText()}"
+    }
+
+    private fun View.show(yes: Boolean) {
+        visibility = if (yes) View.VISIBLE else View.GONE
+    }
+
+    private inner class MarkerView(private val ui: Ui) : View(ui.context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val thin = ui.dp(2).toFloat()
+        private var dx = 0f
+        private var dy = 0f
+
+        init {
+            contentDescription = "Titik klik. Seret ke tombol yang ingin diketuk."
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val c = width / 2f
+            val edge = thin * 2
+            val end = width - edge
+            val inner = c * 0.62f
+            paint.style = Paint.Style.FILL
+            paint.color = 0x33E0261B
+            canvas.drawCircle(c, c, c - edge, paint)
+            // Garis putih di bawah garis merah supaya terlihat di latar terang maupun oranye.
+            for ((stroke, color) in listOf(thin * 2.4f to 0xFFFFFFFF.toInt(), thin * 1.2f to ui.color(R.color.marker))) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = stroke
+                paint.color = color
+                canvas.drawCircle(c, c, c - edge, paint)
+                canvas.drawLine(c, edge, c, inner, paint)
+                canvas.drawLine(c, end, c, width - inner, paint)
+                canvas.drawLine(edge, c, inner, c, paint)
+                canvas.drawLine(end, c, width - inner, c, paint)
+            }
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(c, c, thin * 1.4f, paint)
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dx = e.rawX - markerParams.x
+                    dy = e.rawY - markerParams.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    markerParams.x = (e.rawX - dx).toInt()
+                    markerParams.y = (e.rawY - dy).toInt()
+                    windows.updateViewLayout(this, markerParams)
+                }
+                MotionEvent.ACTION_UP -> {
+                    store.point = targetPoint()
+                    message = null
+                    performClick()
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean = super.performClick()
+    }
+
+    private companion object {
+        const val MARKER_DP = 64
+    }
+}
+
+/** Ringkasan mutu jam, dipakai panel dan layar utama. */
+fun syncText(): String {
+    val time = SyncManager.current
+    val now = androidClock.now()
+    return when {
+        time == null && SyncManager.running -> "Mengukur jam server…"
+        time == null && SyncManager.failed -> "Jam server gagal didapat."
+        time == null -> "Jam belum disinkronkan."
+        else -> {
+            val error = "±${(time.errorAt(now) / NANOS_PER_MS).coerceAtLeast(1)} ms"
+            when (time.quality(now)) {
+                SyncQuality.GOOD -> "Jam teliti $error."
+                SyncQuality.FAIR -> "Jam cukup, $error."
+                SyncQuality.POOR -> "Jam kurang teliti, $error."
+            }
+        }
+    }
+}

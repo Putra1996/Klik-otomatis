@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#F4F3EF</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#15181C</color>
+    <color name="muted">#5E646C</color>
+    <color name="line">#DEDCD5</color>
+    <color name="field">#F4F3EF</color>
+    <color name="accent">#0B6E57</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="accent_soft">#DDEEE8</color>
+    <color name="warn">#8F5300</color>
+    <color name="danger">#B3261E</color>
+    <!-- Panel melayang selalu gelap supaya terbaca di atas halaman Shopee yang terang. -->
+    <color name="panel">#F015181C</color>
+    <color name="panel_ink">#FFFFFF</color>
+    <color name="panel_muted">#B4BAC2</color>
+    <color name="panel_button">#33383F</color>
+    <color name="panel_accent">#1C9C7C</color>
+    <color name="panel_warn">#FFC266</color>
+    <color name="panel_stop">#D63A30</color>
+    <color name="marker">#E0261B</color>
+    <color name="icon_bg">#15181C</color>
+</resources>
