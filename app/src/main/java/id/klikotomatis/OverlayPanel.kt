@@ -50,6 +50,13 @@ class OverlayPanel(private val service: ClickerService) {
     internal val statusText: String get() = status.text.toString()
     private var alarmShown = false
 
+    @Volatile
+    private var shownAt = 0L
+
+    /** Jumlah ketukan pengukur yang sampai ke panel; dipakai audit. */
+    internal var latencyTaps = 0
+        private set
+
     /** Waktu monotonic saat ketukan uji terakhir diterima panel. */
     @Volatile
     var latencyTouchUp = 0L
@@ -152,6 +159,7 @@ class OverlayPanel(private val service: ClickerService) {
         visible = true
         message = null
         windows.addView(root, panelParams)
+        shownAt = androidClock.now()
         showMarker()
         SyncManager.syncIfOlderThan(60)
         tick.run()
@@ -244,7 +252,10 @@ class OverlayPanel(private val service: ClickerService) {
 
     private fun onHeaderTouch(view: View, e: MotionEvent): Boolean {
         if (latencyTest) {
-            if (e.actionMasked == MotionEvent.ACTION_UP) latencyTouchUp = androidClock.now()
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                latencyTaps++
+                latencyTouchUp = androidClock.now()
+            }
             return true
         }
         when (e.actionMasked) {
@@ -264,8 +275,12 @@ class OverlayPanel(private val service: ClickerService) {
     }
 
     /** @return titik di panel yang aman diketuk, atau null kalau panel tidak tampil. */
+    /** Panel yang baru dipasang belum menerima sentuhan; ketukan akan tembus ke aplikasi di bawahnya. */
+    val readyForTouchAt: Long get() = shownAt + TOUCH_READY
+
     fun beginLatencyTest(): PointF? {
         if (!visible || clock.width == 0) return null
+        latencyTaps = 0
         latencyTest = true
         val at = IntArray(2)
         clock.getLocationOnScreen(at)
@@ -430,6 +445,7 @@ class OverlayPanel(private val service: ClickerService) {
     }
 
     private companion object {
+        const val TOUCH_READY = 800 * NANOS_PER_MS
         const val MARKER_DP = 64
     }
 }

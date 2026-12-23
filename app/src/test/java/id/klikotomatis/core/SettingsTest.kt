@@ -95,6 +95,9 @@ class SettingsTest {
         assertFalse(
             CheckoutRules.matches("Buat pesanan sebelum jam 12 untuk dikirim hari ini, syarat berlaku", "Buat Pesanan"),
         )
+        assertTrue(CheckoutRules.matches("Checkout", "Checkout"))
+        assertFalse(CheckoutRules.matches("Checkout (2)", "Checkout"), "tombol di keranjang")
+        assertFalse(CheckoutRules.matches("Gratis ongkir saat checkout", "Checkout"))
         assertEquals(listOf("Buat Pesanan", "Bayar"), CheckoutRules.parseKeywords(" Buat Pesanan, ,buat pesanan\nBayar,ab"))
 
         val s = ClickSettings(at)

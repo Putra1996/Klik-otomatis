@@ -21,6 +21,7 @@ import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.Spot
 import id.klikotomatis.core.StopReason
 import id.klikotomatis.core.SyncQuality
+import id.klikotomatis.core.TapResult
 import id.klikotomatis.core.TapTarget
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -273,9 +274,13 @@ class RunController(private val service: ClickerService) {
     /**
      * Ketuk panel sendiri beberapa kali dan ukur berapa lama sampai jari "diangkat" diterima aplikasi.
      * Sekaligus memastikan jalur sentuhan hidup sebelum waktu mulai, bukan saat waktu mulai.
+     *
+     * Ketukan yang tidak sampai ke panel berarti mendarat di aplikasi lain, jadi pengukuran langsung
+     * dihentikan. Klik tetap jalan dengan perkiraan umum.
      */
     private fun measureLatency(touchMs: Long, signals: RunSignals): Long? {
         val panel = service.panel
+        while (androidClock.now() < panel.readyForTouchAt) Thread.sleep(20)
         var spot: PointF? = null
         onMain { spot = panel.beginLatencyTest() }
         try {
@@ -286,16 +291,19 @@ class RunController(private val service: ClickerService) {
                 if (signals.stop != null) return null
                 panel.latencyTouchUp = 0
                 val sent = androidClock.now()
-                tapper.tap()
-                val giveUp = androidClock.now() + 200 * NANOS_PER_MS
+                val result = tapper.tap()
+                val giveUp = androidClock.now() + 500 * NANOS_PER_MS
                 while (panel.latencyTouchUp == 0L && androidClock.now() < giveUp) Thread.sleep(1)
-                if (panel.latencyTouchUp != 0L) samples += panel.latencyTouchUp - sent
+                if (panel.latencyTouchUp == 0L) {
+                    if (samples.size < 2 && result != TapResult.COMPLETED) return null
+                    return (samples.drop(1).minOrNull() ?: (touchMs * NANOS_PER_MS)).coerceAtMost(MAX_LATENCY)
+                }
+                samples += panel.latencyTouchUp - sent
                 Thread.sleep(25)
             }
-            if (samples.size < LATENCY_TAPS / 2) return null
             // Ketukan pertama selalu lambat (kode belum hangat), jadi tidak ikut dihitung.
             val warm = samples.drop(1).sorted()
-            return warm[warm.size / 2].coerceAtMost(150 * NANOS_PER_MS)
+            return warm[warm.size / 2].coerceAtMost(MAX_LATENCY)
         } finally {
             onMain { panel.endLatencyTest() }
         }
@@ -317,5 +325,6 @@ class RunController(private val service: ClickerService) {
         private const val LOCK_BEFORE = 4_500 * NANOS_PER_MS
         private const val MIN_LEAD = 6 * NANOS_PER_SEC
         private const val LATENCY_TAPS = 8
+        private const val MAX_LATENCY = 150 * NANOS_PER_MS
     }
 }

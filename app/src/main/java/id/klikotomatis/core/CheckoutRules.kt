@@ -61,10 +61,12 @@ object CheckoutRules {
 
     /**
      * Teks pendek seperti "Buat Pesanan (1)" cocok, sedangkan kalimat panjang (deskripsi produk,
-     * syarat promo) yang kebetulan memuat kata itu tidak.
+     * syarat promo) yang kebetulan memuat kata itu tidak. Kata tunggal harus persis sama: "Checkout"
+     * adalah judul halaman checkout, sedangkan "Checkout (2)" adalah tombol di keranjang.
      */
     fun matches(nodeText: CharSequence?, keyword: String): Boolean {
         val text = clean(nodeText) ?: return false
+        if (' ' !in keyword.trim()) return text.equals(keyword.trim(), ignoreCase = true)
         return text.length <= keyword.length + MAX_EXTRA_CHARS && text.contains(keyword, ignoreCase = true)
     }
 }

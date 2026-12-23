@@ -427,6 +427,22 @@ class AuditTest {
         assertEquals("Checkout: \"Buat Pesanan\"\nTotal: Rp99.000\nTombol beli: tidak terlihat", checkout)
     }
 
+    /** Panel yang baru dipasang belum menerima sentuhan. Ketukan pengukur latensi tidak boleh tembus ke bawahnya. */
+    @Test
+    fun e8_ketukanPengukurTidakTembus() {
+        openTestScreen()
+        val point = padCenter()
+        val arrived = List(5) {
+            onMain { service.panel.hide() }
+            Thread.sleep(1_000)
+            val finished = startNow(base.copy(stopAfterClicks = 3), point)
+            assertEquals(3, waitFor("klik selesai") { finished() }.clicks)
+            onMain { service.panel.latencyTaps }
+        }
+        audit("panel baru dipasang lalu langsung mulai (5 uji): ketukan pengukur yang sampai ke panel $arrived dari 8")
+        assertTrue(arrived.all { it == 8 }, "ketukan pengukur tidak sampai ke panel: $arrived")
+    }
+
     /** Layanan dimatikan saat jadwal terpasang, lalu alarm sistem yang memeriksanya tanpa layanan. */
     @Test
     fun j_layananDimatikan() {

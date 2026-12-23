@@ -381,7 +381,7 @@ class MainActivity : Activity() {
             stageInfo = ui.text("", 14f, ui.color(R.color.muted))
             addView(stageInfo, full())
             addView(ui.space(10))
-            addView(ui.text("Kata kunci di layar, satu per baris", 14f, ui.color(R.color.muted)))
+            addView(ui.text("Kata kunci di layar, satu per baris. Kata tunggal harus persis sama.", 14f, ui.color(R.color.muted)))
             addView(ui.space(4))
             keywordField = wordsField("Kata kunci checkout") { words ->
                 update {
