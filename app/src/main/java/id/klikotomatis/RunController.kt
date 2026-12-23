@@ -82,6 +82,10 @@ class RunController(private val service: ClickerService) {
         if (!power.isInteractive) return "Layar mati."
         if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return "Layar masih terkunci."
         if (!immediate) schedulingProblem(settings)?.let { return it }
+        if (settings.stopOnCheckout && service.rootInActiveWindow == null) {
+            return "Layar ini tidak terbaca, jadi checkout tidak akan terdeteksi. Coba lagi. Kalau tetap begini, " +
+                "matikan \"Saat produk ter-checkout\" dan pakai batas detik atau jumlah klik."
+        }
 
         if (isTest) service.panel.show(withMarker = false) else if (!service.panel.visible) service.panel.show()
         service.panel.keepClearOf(point)

@@ -47,6 +47,7 @@ class OverlayPanel(private val service: ClickerService) {
     private var markerShown = false
     private var markerWanted = true
     private var message: String? = null
+    internal val statusText: String get() = status.text.toString()
     private var alarmShown = false
 
     /** Waktu monotonic saat ketukan uji terakhir diterima panel. */
@@ -61,7 +62,7 @@ class OverlayPanel(private val service: ClickerService) {
     private val header = ui.row()
     private val startButton = panelButton("Mulai", R.color.panel_accent) { start(immediate = false) }
     private val nowButton = panelButton("Langsung", R.color.panel_button) { start(immediate = true) }
-    private val checkButton = panelButton("Cek teks", R.color.panel_button) { checkText() }
+    internal val checkButton = panelButton("Cek teks", R.color.panel_button) { checkText() }
     private val stopButton = panelButton("Batal", R.color.panel_stop) {}
     private val root = buildPanel()
     private val marker = MarkerView(ui)

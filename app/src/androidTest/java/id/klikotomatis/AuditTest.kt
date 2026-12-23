@@ -395,6 +395,38 @@ class AuditTest {
         assertTrue(median < 15, "median klik pertama meleset $median ms")
     }
 
+    /** Tombol "Cek teks" ditekan dengan ketukan sungguhan, di halaman produk lalu di halaman checkout. */
+    @Test
+    fun e7_cekTeks() {
+        fun check(expected: String): String {
+            val at = IntArray(2)
+            onMain { service.panel.checkButton.run { getLocationOnScreen(at); at[0] += width / 2; at[1] += height / 2 } }
+            shell("input tap ${at[0]} ${at[1]}")
+            return try {
+                waitFor("hasil Cek teks", 8_000) { onMain { service.panel.statusText }.takeIf { expected in it } }
+            } catch (e: AssertionError) {
+                throw AssertionError("Cek teks menampilkan: ${onMain { service.panel.statusText }}", e)
+            }
+        }
+        openTestScreen(Scene.SAME_SPOT)
+        val point = padCenter()
+        SettingsStore(inst.targetContext).run { save(base); this.point = point }
+        onMain { service.panel.show() }
+        Thread.sleep(500)
+        val product = check("Checkout:")
+        // Tanpa deteksi checkout, supaya halaman checkout tiruan tetap terbuka.
+        for (clicks in listOf(12, 10)) {
+            val finished = startNow(base.copy(stopOnCheckout = false, stopAfterClicks = clicks), point)
+            waitFor("klik selesai") { finished() }
+            Thread.sleep(1_500)
+        }
+        val checkout = check("Total: Rp")
+        audit("Cek teks di halaman produk: ${product.replace('\n', ' ')} | di halaman checkout: ${checkout.replace('\n', ' ')}")
+        screenshot("cek-teks")
+        assertEquals("Checkout: tidak terlihat\nTotal: tidak terbaca\nTombol beli: ada di penanda", product)
+        assertEquals("Checkout: \"Buat Pesanan\"\nTotal: Rp99.000\nTombol beli: tidak terlihat", checkout)
+    }
+
     /** Layanan dimatikan saat jadwal terpasang, lalu alarm sistem yang memeriksanya tanpa layanan. */
     @Test
     fun j_layananDimatikan() {
