@@ -230,6 +230,7 @@ class RunController(private val service: ClickerService) {
             detail = watcher.detail,
             hold = watcher.hold,
             openerSent = result.openerSent,
+            firstHeldBy = result.firstHeldBy,
             total = watcher.total,
             maxPrice = settings.maxPrice,
             atCheckoutPage = atCheckoutPage,

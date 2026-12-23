@@ -3,6 +3,7 @@ package id.klikotomatis
 import android.content.Context
 import id.klikotomatis.core.Hold
 import id.klikotomatis.core.PriceRules
+import id.klikotomatis.core.Refusal
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
 import java.util.Locale
@@ -33,6 +34,8 @@ data class RunReport(
     /** Alasan ketukan sedang ditahan saat proses berakhir. */
     val hold: Hold? = null,
     val openerSent: Boolean = false,
+    /** Yang menahan klik pertama tepat di waktu mulai. */
+    val firstHeldBy: Refusal? = null,
     /** Total di halaman checkout, kalau terbaca. */
     val total: Long? = null,
     val maxPrice: Long? = null,
@@ -80,7 +83,10 @@ data class RunReport(
 
     fun fullText(): String = buildString {
         append(shortText())
-        firstClickErrorMs?.let { append("\nKlik pertama dikirim ${it.signedMs()} dari jadwal") }
+        firstClickErrorMs?.let {
+            append("\nKlik pertama dikirim ${it.signedMs()} dari jadwal")
+            if (firstHeldBy != null) append(", ditahan karena ${firstHeldBy.text()}")
+        }
         averageGapMs?.let { append("\nJeda rata-rata ${it.oneDecimal()} ms") }
         append("\nLatensi sentuhan ${latencyMs.oneDecimal()} ms")
         clockErrorMs?.let { append(", jam server ±${it.oneDecimal()} ms") }
@@ -94,6 +100,13 @@ fun Hold.text(): String = when (this) {
     Hold.NO_BUY_BUTTON -> "tombol beli tidak terlihat di halaman ini"
     Hold.PRICE_UNKNOWN -> "total harga belum terbaca"
     Hold.PRICE_TOO_HIGH -> "total harga melewati batas"
+}
+
+fun Refusal.text(): String = when (this) {
+    Refusal.NO_TARGET -> "tombol beli belum terlihat"
+    Refusal.PAGE_SETTLING -> "halaman baru saja berganti"
+    Refusal.APP_STALLED -> "aplikasinya tidak menjawab"
+    Refusal.NOT_CHECKED_YET -> "layar belum selesai diperiksa ulang"
 }
 
 /** Riwayat beberapa run terakhir, disimpan sebagai teks di HP saja. */

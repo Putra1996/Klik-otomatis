@@ -45,6 +45,8 @@ data class EngineResult(
     val dispatchedAt: LongArray,
     val endedAtNanos: Long,
     val openerSent: Boolean = false,
+    /** Yang menahan klik pertama tepat di waktu mulai, atau null kalau langsung terkirim. */
+    val firstHeldBy: Refusal? = null,
 ) {
     val firstDispatchNanos: Long? get() = dispatchedAt.firstOrNull()
     val averageGapNanos: Long?
@@ -96,8 +98,11 @@ class ClickEngine(
 
         var slot = plan.fireAtNanos
         var reason = stopReason()
+        var firstHeldBy: Refusal? = null
         while (reason == null) {
-            if (!guard.mayTap(clock.now())) {
+            val refusal = guard.refusal(clock.now())
+            if (refusal != null) {
+                if (taps == 0 && firstHeldBy == null) firstHeldBy = refusal
                 waiter.waitUntil(minOf(clock.now() + NANOS_PER_MS, endAt)) { signals.stop == null }
                 reason = stopReason()
                 continue
@@ -128,7 +133,7 @@ class ClickEngine(
                 reason = stopReason()
             }
         }
-        return EngineResult(reason, clicks, cancelled, times.copyOf(taps), clock.now(), openerSent)
+        return EngineResult(reason, clicks, cancelled, times.copyOf(taps), clock.now(), openerSent, firstHeldBy)
     }
 
     companion object {

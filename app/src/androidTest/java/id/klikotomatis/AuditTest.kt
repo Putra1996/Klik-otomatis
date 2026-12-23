@@ -376,8 +376,10 @@ class AuditTest {
     @Test
     fun e6_ketukanPembuka() {
         openTestScreen(Scene.MOVED, sheetAfter = 1)
-        val runs = List(3) { runTest(base.copy(stopAfterMs = 10_000, openerMs = ClickSettings.DEFAULT_OPENER_MS)) }
-        audit("ketukan pembuka 800 ms lebih awal: klik pertama di lembar varian ${runs.joinToString { "%+.1f".format(it.first) }} ms, ${runs.map { it.report.reason }}")
+        val runs = List(20) { runTest(base.copy(stopAfterMs = 10_000, openerMs = ClickSettings.DEFAULT_OPENER_MS)) }
+        audit("ketukan pembuka 800 ms lebih awal: klik pertama di lembar varian ${runs.joinToString { "%+.1f".format(it.first) }} ms, " +
+            "dikirim ${runs.joinToString { "%+.1f".format(it.report.firstClickErrorMs) }} ms, ditahan ${runs.map { it.report.firstHeldBy }}, " +
+            "${runs.map { it.report.reason }.distinct()}")
         for (r in runs) {
             assertTrue(r.report.openerSent)
             assertEquals(StopReason.CHECKED_OUT, r.report.reason)

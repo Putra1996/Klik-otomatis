@@ -1,5 +1,8 @@
 package id.klikotomatis.core
 
+/** Kenapa sebuah ketukan belum boleh dikirim. */
+enum class Refusal { NO_TARGET, PAGE_SETTLING, APP_STALLED, NOT_CHECKED_YET }
+
 /**
  * Menentukan kapan ketukan boleh dikirim, berdasarkan pemeriksaan layar terakhir.
  *
@@ -62,17 +65,24 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
         holdUntil = until
     }
 
-    fun mayTap(now: Long): Boolean {
-        if (blocked || now < holdUntil) return false
+    fun mayTap(now: Long): Boolean = refusal(now) == null
+
+    fun refusal(now: Long): Refusal? {
+        if (blocked) return Refusal.NO_TARGET
+        if (now < holdUntil) return Refusal.PAGE_SETTLING
         // Aplikasi target tidak menjawab = layarnya macet. Ketukan sekarang hanya menumpuk di antrean
         // lalu mendarat sekaligus di halaman berikutnya.
         val since = probeSince
-        if (since != NEVER && now - since in STALL..STALL_MAX) return false
+        if (since != NEVER && now - since in STALL..STALL_MAX) return Refusal.APP_STALLED
         val tapEnd = lastTapEnd
-        if (!strict || tapEnd == NEVER) return true
+        if (!strict || tapEnd == NEVER) return null
         val clean = cleanProbeStart
-        if (pageChanged || patient) return clean >= tapEnd && clean >= holdUntil && now - clean <= FRESH
-        return clean >= tapEnd || now - tapEnd >= usualWait
+        val checked = if (pageChanged || patient) {
+            clean >= tapEnd && clean >= holdUntil && now - clean <= FRESH
+        } else {
+            clean >= tapEnd || now - tapEnd >= usualWait
+        }
+        return if (checked) null else Refusal.NOT_CHECKED_YET
     }
 
     private companion object {
