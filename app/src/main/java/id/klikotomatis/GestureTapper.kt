@@ -3,7 +3,9 @@ package id.klikotomatis
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import id.klikotomatis.core.Spot
 import id.klikotomatis.core.TapResult
+import id.klikotomatis.core.TapTarget
 import id.klikotomatis.core.Tapper
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -11,14 +13,16 @@ import java.util.concurrent.TimeUnit
 /** Satu ketukan lewat `dispatchGesture`. Dipanggil dari thread klik, bukan thread utama. */
 class GestureTapper(
     private val service: AccessibilityService,
-    x: Float,
-    y: Float,
-    touchMs: Long,
+    private val target: TapTarget,
+    private val touchMs: Long,
 ) : Tapper {
-    private val gesture: GestureDescription = GestureDescription.Builder()
+    private var spot = target.spot
+    private var gesture = gestureAt(spot)
+
+    private fun gestureAt(s: Spot): GestureDescription = GestureDescription.Builder()
         .addStroke(
             GestureDescription.StrokeDescription(
-                Path().apply { moveTo(x.coerceAtLeast(0f), y.coerceAtLeast(0f)) },
+                Path().apply { moveTo(s.x.coerceAtLeast(0f), s.y.coerceAtLeast(0f)) },
                 0,
                 touchMs,
             ),
@@ -26,6 +30,11 @@ class GestureTapper(
         .build()
 
     override fun tap(): TapResult {
+        val now = target.spot
+        if (now != spot) {
+            spot = now
+            gesture = gestureAt(now)
+        }
         val finished = CountDownLatch(1)
         var completed = false
         val accepted = service.dispatchGesture(

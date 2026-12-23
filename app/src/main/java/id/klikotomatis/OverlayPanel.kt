@@ -21,7 +21,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import id.klikotomatis.RunController.Phase
 import id.klikotomatis.core.NANOS_PER_MS
+import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.Schedule
+import id.klikotomatis.core.Spot
 import id.klikotomatis.core.SyncQuality
 
 /**
@@ -45,6 +47,7 @@ class OverlayPanel(private val service: ClickerService) {
     private var markerShown = false
     private var markerWanted = true
     private var message: String? = null
+    private var alarmShown = false
 
     /** Waktu monotonic saat ketukan uji terakhir diterima panel. */
     @Volatile
@@ -54,7 +57,7 @@ class OverlayPanel(private val service: ClickerService) {
     private var latencyTest = false
 
     private val clock = ui.digits("--:--:--.---", 22f, ui.color(R.color.panel_ink))
-    private val status = ui.text("", 13f, ui.color(R.color.panel_muted)).apply { maxLines = 4 }
+    private val status = ui.text("", 13f, ui.color(R.color.panel_muted)).apply { maxLines = 6 }
     private val header = ui.row()
     private val startButton = panelButton("Mulai", R.color.panel_accent) { start(immediate = false) }
     private val nowButton = panelButton("Langsung", R.color.panel_button) { start(immediate = true) }
@@ -191,6 +194,13 @@ class OverlayPanel(private val service: ClickerService) {
     }
 
     fun rotation(): Int = display.rotation
+    fun screenWidth(): Int = screen().x
+
+    fun warnLostSchedule(title: String) {
+        show()
+        message = "Android menghentikan layanan saat menunggu $title. Jadwalnya batal. Buka lagi halaman produk, lalu ketuk Mulai."
+        render()
+    }
 
     private fun screen(): Point = Point().also {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -279,13 +289,25 @@ class OverlayPanel(private val service: ClickerService) {
 
     /** Buktikan kata kunci checkout benar-benar terbaca di layar yang sedang terbuka. */
     private fun checkText() {
-        val words = store.load().let { (it.pageKeywords + it.orderKeywords).distinct() }
+        val s = store.load()
         val window = service.rootInActiveWindow
-        val found = if (window == null) emptyList() else words.filter { ScreenWatcher.isVisible(window, it) }
-        message = when {
-            window == null -> "Layar ini tidak bisa dibaca. Pakai batas durasi atau jumlah klik."
-            found.isEmpty() -> "Tidak ada kata kunci checkout di layar ini."
-            else -> "Terbaca: ${found.joinToString { "\"$it\"" }}"
+        message = if (window == null) {
+            "Layar ini tidak bisa dibaca. Pakai batas durasi atau jumlah klik."
+        } else {
+            val found = (s.pageKeywords + s.orderKeywords).distinct().filter { ScreenReader.isVisible(window, it) }
+            val point = targetPoint().let { Spot(it.x, it.y) }
+            val buy = ScreenReader.buttons(window, s.buyKeywords, HashMap())
+            val total = PriceRules.findTotal(ScreenReader.allTexts(window))
+            if (s.pageKeywords.any { it in found } && window.packageName == MainActivity.SHOPEE_PACKAGE) store.checkoutChecked = true
+            listOf(
+                "Checkout: " + if (found.isEmpty()) "tidak terlihat" else found.joinToString { "\"$it\"" },
+                "Total: " + (total?.let { PriceRules.format(it) } ?: "tidak terbaca"),
+                "Tombol beli: " + when {
+                    buy.isEmpty() -> "tidak terlihat"
+                    buy.any { point in it } -> "ada di penanda"
+                    else -> "terlihat, tapi bukan di penanda"
+                },
+            ).joinToString("\n")
         }
         render()
     }
@@ -313,8 +335,17 @@ class OverlayPanel(private val service: ClickerService) {
         stopButton.text = if (phase == Phase.RUNNING) "STOP (atau tombol volume)" else "Batal"
 
         val problem = message
-        status.setTextColor(ui.color(if (idle && problem != null) R.color.panel_warn else R.color.panel_muted))
+        val report = controller.lastReport
+        val alarm = idle && problem == null && report?.tooExpensive == true
+        if (alarm != alarmShown) {
+            alarmShown = alarm
+            root.background = ui.rounded(ui.color(if (alarm) R.color.panel_stop else R.color.panel), 16)
+        }
+        status.setTextColor(
+            ui.color(if (alarm) R.color.panel_ink else if (idle && problem != null) R.color.panel_warn else R.color.panel_muted),
+        )
         status.text = when {
+            phase == Phase.RUNNING && controller.hold != null -> "Ditahan: ${controller.hold!!.text()}. ${controller.clicks} klik."
             !idle && controller.clicks > 0 -> "Mengetuk: ${controller.clicks} klik"
             !idle -> {
                 val at = controller.clickAtServerNanos
@@ -326,7 +357,7 @@ class OverlayPanel(private val service: ClickerService) {
                 controller.note?.let { "$head\n$it" } ?: head
             }
             problem != null -> problem
-            controller.lastReport != null -> controller.lastReport!!.shortText()
+            report != null -> report.shortText()
             else -> idleText()
         }
         if (idle) SyncManager.syncIfOlderThan(240)

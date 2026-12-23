@@ -20,6 +20,8 @@ class ClickerService : AccessibilityService() {
         // Tanpa cache, perubahan layar aplikasi lain tidak lagi memblokir thread utama layanan ini.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setCacheEnabled(false)
         instance = this
+        // Android bisa mematikan lalu menghidupkan layanan ini tanpa kabar. Jadwalnya sudah hilang.
+        Watchdog.check(this)?.let { panel.warnLostSchedule(it) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -63,6 +65,7 @@ class ClickerService : AccessibilityService() {
     private fun shutDown() {
         if (instance !== this) return
         instance = null
+        Watchdog.check(this)
         controller.stop()
         panel.hide()
     }

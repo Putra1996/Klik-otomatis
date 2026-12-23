@@ -9,8 +9,11 @@ package id.klikotomatis.core
  * yang lambat tidak mematikan kecepatan. Setelah halaman berpindah tidak ada batasnya, dan yang berlaku
  * hanya pemeriksaan baru yang dimulai setelah isinya sempat muncul: lebih baik berhenti mengetuk daripada
  * mengetuk halaman yang belum terbaca.
+ *
+ * @param patient halaman awal pun tidak dibatasi. Dipakai saat "Buat Pesanan" boleh ditekan, supaya harganya
+ * selalu diperiksa lebih dulu.
  */
-class ScreenGuard(val strict: Boolean, gapNanos: Long) {
+class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Boolean = false) {
     private val usualWait = minOf(gapNanos, 50 * NANOS_PER_MS)
 
     @Volatile private var lastTapEnd = NEVER
@@ -18,6 +21,7 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long) {
     @Volatile private var probeSince = NEVER
     @Volatile private var holdUntil = NEVER
     @Volatile private var pageChanged = false
+    @Volatile private var blocked = false
 
     /** Dipanggil setelah tiap ketukan, untuk membangunkan pemeriksa layar. */
     @Volatile var onTapDone: () -> Unit = {}
@@ -31,8 +35,13 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long) {
         probeSince = now
     }
 
-    /** [clean]: layar terbaca, tidak ada tanda checkout, dan titik klik masih layak diketuk. */
-    fun probeEnded(clean: Boolean) {
+    /**
+     * [clean]: layar terbaca, tidak ada tanda checkout, dan titik klik layak diketuk.
+     * [blocked]: titik klik terbukti tidak layak, jadi jangan mengetuk sampai ada pemeriksaan yang bilang
+     * sebaliknya. Null = tidak tahu, keadaan sebelumnya dipertahankan.
+     */
+    fun probeEnded(clean: Boolean, blocked: Boolean? = false) {
+        if (blocked != null) this.blocked = blocked
         if (clean) cleanProbeStart = probeSince
         probeSince = NEVER
     }
@@ -44,12 +53,17 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long) {
         holdUntil = now + SETTLE
     }
 
+    /** Tahan sejak sebelum ketukan pertama, misalnya selama tombolnya masih "Ingatkan Saya". */
+    fun block() {
+        blocked = true
+    }
+
     fun hold(until: Long) {
         holdUntil = until
     }
 
     fun mayTap(now: Long): Boolean {
-        if (now < holdUntil) return false
+        if (blocked || now < holdUntil) return false
         // Aplikasi target tidak menjawab = layarnya macet. Ketukan sekarang hanya menumpuk di antrean
         // lalu mendarat sekaligus di halaman berikutnya.
         val since = probeSince
@@ -57,7 +71,7 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long) {
         val tapEnd = lastTapEnd
         if (!strict || tapEnd == NEVER) return true
         val clean = cleanProbeStart
-        if (pageChanged) return clean >= tapEnd && clean >= holdUntil && now - clean <= FRESH
+        if (pageChanged || patient) return clean >= tapEnd && clean >= holdUntil && now - clean <= FRESH
         return clean >= tapEnd || now - tapEnd >= usualWait
     }
 

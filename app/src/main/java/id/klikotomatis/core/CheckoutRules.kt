@@ -10,9 +10,10 @@ object CheckoutRules {
         "Pembayaran Berhasil",
         "Masukkan PIN",
     )
-    const val BUY_WORD = "Beli"
+    val BUY_KEYWORDS = listOf("Beli Sekarang", "Beli Dengan Voucher", "Beli")
+    const val REMINDER = "Ingatkan"
     private const val MAX_EXTRA_CHARS = 24
-    private val spaces = Regex("\\s+")
+    private val spaces = Regex("[\\s\\u00A0]+")
 
     /**
      * Kata kunci yang perlu dipantau. Tiap kata menambah kerja di aplikasi target, jadi kata "pesanan
@@ -31,17 +32,29 @@ object CheckoutRules {
     }
 
     /**
-     * Apakah teks ini tombol beli yang boleh terus diketuk di halaman baru, misalnya "Beli Sekarang" di
-     * lembar pilihan varian. [original] adalah teks di titik klik sebelum mulai.
+     * Apakah teks ini tombol dengan salah satu [words]. Kata tunggal seperti "Beli" harus persis sama,
+     * supaya "Beli 2 Gratis 1" dan "Pembelian" tidak ikut. Frasa boleh diikuti teks lain, misalnya
+     * "Beli Dengan Voucher Rp99.000".
      */
-    fun isBuyButton(nodeText: CharSequence?, original: String?): Boolean {
+    fun isButton(nodeText: CharSequence?, words: List<String>): Boolean {
         val text = clean(nodeText) ?: return false
-        if (original != null && text.equals(clean(original), ignoreCase = true)) return true
-        return text.length <= BUY_WORD.length + MAX_EXTRA_CHARS &&
-            (text.equals(BUY_WORD, ignoreCase = true) || text.startsWith("$BUY_WORD ", ignoreCase = true))
+        return words.any { w ->
+            text.equals(w, ignoreCase = true) ||
+                ' ' in w && text.length <= w.length + MAX_EXTRA_CHARS && text.startsWith("$w ", ignoreCase = true)
+        }
     }
 
-    private fun clean(text: CharSequence?): String? = text?.toString()?.replace(spaces, " ")?.trim()
+    /** Tombol sebelum sesi dimulai. Mengetuknya hanya memasang pengingat. */
+    fun isReminder(nodeText: CharSequence?): Boolean {
+        val text = clean(nodeText) ?: return false
+        return text.length <= REMINDER.length + MAX_EXTRA_CHARS && text.startsWith(REMINDER, ignoreCase = true)
+    }
+
+    /** Pencarian teks di Android mencocokkan sebagian, jadi "Beli" sudah mencakup "Beli Sekarang". */
+    fun searchTerms(words: List<String>): List<String> =
+        words.filter { w -> words.none { it != w && w.contains(it, ignoreCase = true) } }
+
+    fun clean(text: CharSequence?): String? = text?.toString()?.replace(spaces, " ")?.trim()?.ifEmpty { null }
 
     fun parseKeywords(text: String): List<String> =
         text.split(',', '\n').map { it.trim() }.filter { it.length >= 3 }.distinctBy { it.lowercase() }

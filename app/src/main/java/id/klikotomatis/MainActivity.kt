@@ -1,10 +1,14 @@
 package id.klikotomatis
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,6 +35,7 @@ import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickSettings
 import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.NANOS_PER_SEC
+import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.Schedule
 import id.klikotomatis.core.TimeSource
 import java.time.LocalDateTime
@@ -54,10 +59,14 @@ class MainActivity : Activity() {
     private lateinit var setupCard: View
     private lateinit var accessibilityRow: View
     private lateinit var batteryRow: View
+    private lateinit var notificationRow: View
+    private lateinit var checkRow: View
     private lateinit var dateButton: TextView
     private lateinit var timeFields: List<EditText>
     private lateinit var scheduleInfo: TextView
-    private lateinit var leadSwitch: Switch
+    private lateinit var modeChips: Map<Boolean, TextView>
+    private lateinit var modeInfo: TextView
+    private lateinit var openerSwitch: Switch
     private lateinit var gapField: EditText
     private lateinit var gapInfo: TextView
     private lateinit var gapChips: Map<Int, TextView>
@@ -70,6 +79,10 @@ class MainActivity : Activity() {
     private lateinit var stageChips: Map<CheckoutStage, TextView>
     private lateinit var stageInfo: TextView
     private lateinit var keywordField: EditText
+    private lateinit var priceSwitch: Switch
+    private lateinit var priceField: EditText
+    private lateinit var priceInfo: TextView
+    private lateinit var buyField: EditText
     private lateinit var historyList: LinearLayout
     private lateinit var historyCard: View
     private lateinit var problemText: TextView
@@ -88,6 +101,11 @@ class MainActivity : Activity() {
         renderSetup()
         renderHistory()
         tick.run()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        renderSetup()
     }
 
     override fun onPause() {
@@ -190,7 +208,24 @@ class MainActivity : Activity() {
             },
         )
         c.addView(accessibilityRow, full())
+        notificationRow = setupRow(
+            "Izinkan notifikasi",
+            "Dipakai satu kali saja: memberi tahu kalau Android menghentikan layanan saat jadwal terpasang.",
+            "Izinkan" to {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+                }
+            },
+        )
+        checkRow = setupRow(
+            "Cek deteksi checkout di Shopee",
+            "Buka panel, masuk ke halaman checkout satu produk tanpa memesan, lalu ketuk Cek teks. Kalau " +
+                "\"Buat Pesanan\" tidak terbaca, klik hanya berhenti di batas detik atau jumlah klik.",
+            "Buka panel di Shopee" to { openPanel() },
+        )
         c.addView(batteryRow, full())
+        c.addView(notificationRow, full())
+        c.addView(checkRow, full())
         setupCard = c
         return c
     }
@@ -214,6 +249,14 @@ class MainActivity : Activity() {
         }
 
     private fun scheduleCard(): View = card("Waktu mulai").apply {
+        modeChips = mapOf(true to "Jam flash sale", false to "Waktu klik manual").mapValues { (auto, label) ->
+            ui.chip(label) { pickMode(auto) }
+        }
+        addView(chipRow(modeChips.values.toList()), full())
+        addView(ui.space(8))
+        modeInfo = ui.text("", 14f, ui.color(R.color.muted))
+        addView(modeInfo, full())
+        addView(ui.space(12))
         dateButton = ui.chip("") { pickDate() }.apply { textSize = 16f }
         addView(dateButton, full())
         addView(ui.space(8))
@@ -255,14 +298,14 @@ class MainActivity : Activity() {
         scheduleInfo = ui.text("", 15f, bold = true)
         addView(scheduleInfo, full())
         addView(ui.divider())
-        leadSwitch = Switch(context)
+        openerSwitch = Switch(context)
         addView(
             switchRow(
-                "Majukan otomatis sesuai ping",
-                "Isi jam flash sale persis, misalnya 12:00:00.000. Klik dimajukan setengah ping supaya permintaan " +
-                    "tiba di server tepat waktu. Kalau mati, klik mendarat persis di waktu yang Anda isi.",
-                leadSwitch,
-            ) { on -> update { it.copy(autoLead = on) } },
+                "Ketukan pembuka",
+                "Satu ketukan ${ClickSettings.DEFAULT_OPENER_MS} ms lebih awal untuk membuka pilihan varian. Hanya untuk " +
+                    "produk yang punya varian: tanpa varian, checkout bisa terbuka duluan dengan harga normal.",
+                openerSwitch,
+            ) { on -> update { it.copy(openerMs = if (on) ClickSettings.DEFAULT_OPENER_MS else null) } },
             full(),
         )
     }
@@ -340,23 +383,45 @@ class MainActivity : Activity() {
             addView(ui.space(10))
             addView(ui.text("Kata kunci di layar, satu per baris", 14f, ui.color(R.color.muted)))
             addView(ui.space(4))
-            keywordField = EditText(context).apply {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                textSize = 15f
-                setTextColor(ui.color(R.color.ink))
-                background = ui.rounded(ui.color(R.color.field), 10)
-                setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-                contentDescription = "Kata kunci checkout"
-                onEdited { text ->
-                    val words = CheckoutRules.parseKeywords(text)
-                    update {
-                        if (it.checkoutStage == CheckoutStage.PAGE_OPENED) it.copy(pageKeywords = words)
-                        else it.copy(orderKeywords = words)
-                    }
+            keywordField = wordsField("Kata kunci checkout") { words ->
+                update {
+                    if (it.checkoutStage == CheckoutStage.PAGE_OPENED) it.copy(pageKeywords = words)
+                    else it.copy(orderKeywords = words)
                 }
             }
             addView(keywordField, full())
+            addView(ui.space(12))
+            addView(ui.text("Teks tombol beli, satu per baris", 14f, ui.color(R.color.muted)))
+            addView(ui.space(4))
+            buyField = wordsField("Teks tombol beli") { words -> update { it.copy(buyKeywords = words) } }
+            addView(buyField, full())
+            addView(ui.divider())
+
+            priceSwitch = Switch(context)
+            priceField = numberField(9, 16f) { text ->
+                val v = text.toLongOrNull() ?: return@numberField
+                store.maxPrice = v
+                if (priceSwitch.isChecked) update { it.copy(maxPrice = v) } else renderChoices()
+            }.apply {
+                contentDescription = "Harga maksimum dalam rupiah"
+                gravity = Gravity.CENTER
+            }
+            addView(
+                ui.row().apply {
+                    addView(ui.text("Harga maks. Rp", 15f, bold = true))
+                    addView(priceField, weight().apply { marginStart = ui.dp(10) })
+                    addView(
+                        priceSwitch.apply { contentDescription = "Pakai harga maksimum" }.wired { on ->
+                            update { it.copy(maxPrice = if (on) store.maxPrice else null) }
+                        },
+                        switchParams(),
+                    )
+                },
+                full(),
+            )
+            addView(ui.space(6))
+            priceInfo = ui.text("", 14f, ui.color(R.color.muted))
+            addView(priceInfo, full())
         }
         addView(checkoutOptions, full())
     }
@@ -365,7 +430,7 @@ class MainActivity : Activity() {
         addView(
             ui.text(
                 "Menjalankan jadwal dan setelan di atas pada layar latihan, lalu mengukur selisih klik yang " +
-                    "benar-benar diterima. Lakukan sekali sebelum flash sale.",
+                    "benar-benar diterima. Jalankan \"Uji 20 kali\" sekali sebelum flash sale.",
                 14f, ui.color(R.color.muted),
             ),
         )
@@ -377,9 +442,12 @@ class MainActivity : Activity() {
         historyList = ui.column()
         historyCard = card("Riwayat").apply {
             addView(historyList, full())
-            addView(ui.button("Hapus riwayat") {
-                RunHistory(context).clear()
-                renderHistory()
+            addView(ui.row().apply {
+                addView(ui.button("Salin laporan", primary = true) { copyReport() }, weight().apply { marginEnd = ui.dp(8) })
+                addView(ui.button("Hapus riwayat") {
+                    RunHistory(context).clear()
+                    renderHistory()
+                }, weight())
             }, full())
         }
         return historyCard
@@ -442,6 +510,17 @@ class MainActivity : Activity() {
         setOnCheckedChangeListener { _, on -> if (!filling) onChange(on) }
     }
 
+    private fun wordsField(label: String, onChange: (List<String>) -> Unit) = EditText(this).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        textSize = 15f
+        setTextColor(ui.color(R.color.ink))
+        background = ui.rounded(ui.color(R.color.field), 10)
+        setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+        contentDescription = label
+        onEdited { onChange(CheckoutRules.parseKeywords(it)) }
+    }
+
     private fun numberField(digits: Int, size: Float, decimal: Boolean = false, onChange: (String) -> Unit) =
         EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0
@@ -496,6 +575,29 @@ class MainActivity : Activity() {
         }.show()
     }
 
+    /** Pindah mode sekaligus menyesuaikan jam: 12:00:00.000 <-> 11:59:59.858. */
+    private fun pickMode(auto: Boolean) {
+        if (settings.autoLead == auto) return
+        update {
+            val exact = it.startAt.nano == 0
+            it.copy(
+                autoLead = auto,
+                startAt = when {
+                    auto && !exact -> it.startAt.withNano(0).plusSeconds(1)
+                    !auto && exact -> it.startAt.minusNanos(MANUAL_LEAD_MS * NANOS_PER_MS)
+                    else -> it.startAt
+                },
+            )
+        }
+        fillFields()
+    }
+
+    private fun copyReport() {
+        val report = DeviceInfo.describe(this) + "\n${syncText()}\n\nSetelan: $settings\n\n" + RunHistory(this).all().joinToString("\n\n")
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Laporan Klik Otomatis", report))
+        Toast.makeText(this, "Laporan disalin. Tempel di chat.", Toast.LENGTH_SHORT).show()
+    }
+
     /** Sesi 12.00 menjadi 11:59:59.858, atau persis 12:00:00.000 dalam mode otomatis. */
     private fun pickSession(hour: Int) {
         val time = if (settings.autoLead) {
@@ -536,7 +638,7 @@ class MainActivity : Activity() {
             timeFields[i].setText(if (i == 3) "%03d".format(v) else "%02d".format(v))
             timeFields[i].markValid(true)
         }
-        leadSwitch.isChecked = settings.autoLead
+        openerSwitch.isChecked = settings.openerMs != null
         gapField.setText(settings.gapMs.toString())
         durationSwitch.isChecked = settings.stopAfterMs != null
         durationField.setText((store.durationMs / 1000.0).let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() })
@@ -545,12 +647,23 @@ class MainActivity : Activity() {
         checkoutSwitch.isChecked = settings.stopOnCheckout
         val words = if (settings.checkoutStage == CheckoutStage.PAGE_OPENED) settings.pageKeywords else settings.orderKeywords
         keywordField.setText(words.joinToString("\n"))
+        buyField.setText(settings.buyKeywords.joinToString("\n"))
+        priceSwitch.isChecked = settings.maxPrice != null
+        priceField.setText(store.maxPrice.toString())
         filling = false
         renderChoices()
     }
 
     private fun renderChoices() {
         dateButton.text = DATE_LABEL.format(settings.startAt)
+        modeChips.forEach { (auto, chip) -> ui.styleChip(chip, settings.autoLead == auto) }
+        modeInfo.text = if (settings.autoLead) {
+            "Isi jam mulainya persis, misalnya 12:00:00.000. Klik dimajukan setengah ping supaya permintaan tiba di " +
+                "server tepat pada jamnya."
+        } else {
+            "Klik pertama mendarat persis di waktu ini, misalnya 11:59:59.858. Klik sebelum jam mulai bisa membuka " +
+                "halaman beli dengan harga normal."
+        }
         gapChips.forEach { (ms, chip) -> ui.styleChip(chip, settings.gapMs == ms) }
         gapInfo.text = if (settings.gapMs in ClickSettings.GAP_RANGE) {
             "ms sekali klik\n${settings.clicksPerSecond.oneDecimal()} klik per detik"
@@ -565,6 +678,11 @@ class MainActivity : Activity() {
             "Berhenti begitu halaman checkout muncul. Anda sendiri yang menekan Buat Pesanan."
         } else {
             "Klik terus berjalan di halaman checkout dan bisa menekan Buat Pesanan. Itu pembelian sungguhan."
+        }
+        priceInfo.text = PriceRules.format(store.maxPrice) + if (pageStage) {
+            ". Kalau total di halaman checkout melewati batas ini, panel berubah merah."
+        } else {
+            ". Buat Pesanan hanya ditekan kalau totalnya terbaca dan tidak melewati batas ini."
         }
         renderSchedule()
     }
@@ -603,7 +721,7 @@ class MainActivity : Activity() {
         val ready = ClickerService.instance != null
         val problem = settings.problem() ?: when {
             settings.autoLead && settings.startAt.nano != 0 && left > NANOS_PER_SEC ->
-                "Mode otomatis aktif: isi jam flash sale persis (.000)."
+                "Mode Jam flash sale: isi jam mulainya persis (.000)."
             else -> null
         }
         problemText.text = problem.orEmpty()
@@ -617,7 +735,11 @@ class MainActivity : Activity() {
         val batteryReady = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         accessibilityRow.visibility = if (serviceReady) View.GONE else View.VISIBLE
         batteryRow.visibility = if (batteryReady) View.GONE else View.VISIBLE
-        setupCard.visibility = if (serviceReady && batteryReady) View.GONE else View.VISIBLE
+        val notificationReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        notificationRow.visibility = if (notificationReady) View.GONE else View.VISIBLE
+        checkRow.visibility = if (store.checkoutChecked || !serviceReady) View.GONE else View.VISIBLE
+        setupCard.visibility = if (serviceReady && batteryReady && notificationReady && store.checkoutChecked) View.GONE else View.VISIBLE
     }
 
     private fun renderHistory() {
@@ -633,6 +755,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val SHOPEE_PACKAGE = "com.shopee.id"
+        private const val MANUAL_LEAD_MS = 142
         private val SESSIONS = listOf(0, 12, 18, 21)
         private val DATE_LABEL = DateTimeFormatter.ofPattern("EEEE, d MMMM uuuu", ID_LOCALE)
     }

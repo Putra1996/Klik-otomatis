@@ -1,40 +1,54 @@
 package id.klikotomatis
 
-import android.graphics.PointF
-import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
 import id.klikotomatis.core.CheckoutRules
+import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickSettings
+import id.klikotomatis.core.Hold
 import id.klikotomatis.core.NANOS_PER_MS
+import id.klikotomatis.core.Pick
+import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.RunSignals
 import id.klikotomatis.core.ScreenGuard
+import id.klikotomatis.core.ScreenText
+import id.klikotomatis.core.Spot
 import id.klikotomatis.core.StopReason
+import id.klikotomatis.core.TapTarget
+import id.klikotomatis.core.TargetPicker
 import java.util.concurrent.locks.LockSupport
 
-/**
- * Kondisi layar sebelum mulai, supaya kata kunci yang memang sudah ada tidak dianggap checkout.
- * [label] adalah teks tombol di titik klik, kalau terbaca.
- */
-data class Baseline(val packageName: String?, val windowId: Int, val alreadyVisible: Set<String>, val label: String?)
+/** Kondisi layar sebelum mulai, supaya kata kunci yang memang sudah ada tidak dianggap checkout. */
+class Baseline(
+    val packageName: String?,
+    val windowId: Int,
+    val alreadyVisible: Set<String>,
+    /** Teks di titik klik, kalau terbaca. */
+    val label: String?,
+    val picker: TargetPicker,
+)
 
 /**
- * Memantau layar selama proses klik: kata kunci checkout, pindah aplikasi, dan layar mati.
+ * Memantau layar selama proses klik: kata kunci checkout, letak tombol beli, total harga, pindah
+ * aplikasi, dan layar mati.
  *
- * Di jendela baru ketukan hanya dilanjutkan kalau tombol beli terlihat di titik klik, misalnya di lembar
- * pilihan varian. "Tidak ada tanda checkout" saja tidak cukup: halaman checkout yang sedang dimuat juga
- * begitu, lalu "Buat Pesanan" muncul tepat saat ketukan berikutnya mendarat.
+ * Di halaman baru ketukan hanya dilanjutkan kalau tombol beli terlihat. "Tidak ada tanda checkout" saja
+ * tidak cukup: halaman checkout yang sedang dimuat juga begitu, lalu "Buat Pesanan" muncul tepat saat
+ * ketukan berikutnya mendarat.
  */
 class ScreenWatcher(
     private val service: ClickerService,
     private val settings: ClickSettings,
-    private val point: PointF,
+    private val original: Spot,
+    private val target: TapTarget,
+    private val screenWidth: Int,
     private val signals: RunSignals,
     private val guard: ScreenGuard,
 ) {
     private val power = service.getSystemService(PowerManager::class.java)
     private val probeTimes = ArrayList<Long>()
+    private val boxes = HashMap<ScreenText, ScreenText>()
 
     @Volatile
     private var active = false
@@ -47,26 +61,42 @@ class ScreenWatcher(
     private var thread: Thread? = null
 
     @Volatile
-    private var baseline = Baseline(null, NO_WINDOW, emptySet(), null)
+    private var baseline = Baseline(null, NO_WINDOW, emptySet(), null, TargetPicker(original, emptyList(), null, screenWidth))
+    private var overLimitSince = 0L
 
     @Volatile
     var detail: String? = null
         private set
 
-    /** Ketukan sedang ditahan karena halamannya sudah berganti dan tombol belinya tidak ada. */
+    /** Alasan ketukan sedang ditahan, atau null. */
     @Volatile
-    var pausedOnNewPage = false
+    var hold: Hold? = null
         private set
+
+    /** Total yang terakhir terbaca di halaman checkout. */
+    @Volatile
+    var total: Long? = null
+        private set
+
+    /** Tombolnya belum boleh diketuk bahkan untuk ketukan pertama. */
+    private val watchBeforeFirstTap: Boolean
+        get() = guard.strict && (baseline.picker.startedOnReminder || priceGuarded && settings.pageKeywords.any { it in baseline.alreadyVisible })
+
+    private val priceGuarded = settings.checkoutStage == CheckoutStage.ORDER_PLACED && settings.maxPrice != null
 
     /** Dijalankan dua kali: yang pertama menghangatkan jalur aksesibilitas di aplikasi target. */
     fun captureBaseline(): Baseline {
         repeat(2) {
             val root = activeRoot()
+            val label = root?.let { ScreenReader.labelAt(it, original) }
+            val buttons = root?.let { ScreenReader.buttons(it, settings.tappableWords, boxes) }.orEmpty()
+            val keywords = (settings.activeKeywords + settings.pageKeywords).distinct()
             baseline = Baseline(
                 root?.packageName?.toString(),
                 root?.windowId ?: NO_WINDOW,
-                if (root == null) emptySet() else settings.activeKeywords.filter { isVisible(root, it) }.toSet(),
-                root?.let { labelAt(it) },
+                if (root == null) emptySet() else keywords.filter { ScreenReader.isVisible(root, it) }.toSet(),
+                label,
+                TargetPicker(original, buttons, label, screenWidth),
             )
         }
         return baseline
@@ -74,6 +104,10 @@ class ScreenWatcher(
 
     fun start() {
         active = true
+        if (watchBeforeFirstTap) {
+            guard.block()
+            tapped = true
+        }
         val t = Thread(::watch, "pemantau-layar")
         thread = t
         guard.onTapDone = {
@@ -102,6 +136,19 @@ class ScreenWatcher(
         guard.windowChanged(androidClock.now())
         windowChanges++
         thread?.let { LockSupport.unpark(it) }
+    }
+
+    /** Totalnya bisa muncul belakangan daripada tombolnya, jadi dicoba sampai [timeoutMs]. */
+    fun waitForTotal(timeoutMs: Long): Long? {
+        val end = androidClock.now() + timeoutMs * NANOS_PER_MS
+        do {
+            activeRoot()?.let { PriceRules.findTotal(ScreenReader.allTexts(it)) }?.let {
+                total = it
+                return it
+            }
+            Thread.sleep(60)
+        } while (androidClock.now() < end)
+        return null
     }
 
     /** Di Android 13+ akar layar bisa diambil tanpa ikut menyalin puluhan elemen di bawahnya. */
@@ -145,7 +192,7 @@ class ScreenWatcher(
                 continue
             }
             elsewhere = 0
-            val hit = root?.let { r -> watched.firstOrNull { isVisible(r, it) } }
+            val hit = root?.let { r -> watched.firstOrNull { ScreenReader.isVisible(r, it) } }
             if (hit != null) {
                 detail = hit
                 signals.requestStop(StopReason.CHECKED_OUT)
@@ -160,71 +207,52 @@ class ScreenWatcher(
                 windowId = root.windowId
                 guard.windowChanged(androidClock.now())
             }
-            pausedOnNewPage = guard.strict && root != null && root.windowId != home && !hasBuyButton(root)
-            guard.probeEnded(clean = root != null && !pausedOnNewPage && changes == windowChanges)
+            if (root == null) {
+                guard.probeEnded(clean = false, blocked = null)
+            } else {
+                hold = if (guard.strict) aim(root, sameWindow = root.windowId == home) else null
+                if (hold == Hold.PRICE_TOO_HIGH && overLimitFor(OVER_LIMIT_CONFIRM)) {
+                    signals.requestStop(StopReason.PRICE_TOO_HIGH)
+                    return
+                }
+                guard.probeEnded(clean = hold == null && changes == windowChanges, blocked = hold != null)
+            }
             val took = androidClock.now() - started
             synchronized(probeTimes) { probeTimes += took }
             // Dibangunkan lebih awal oleh ketukan berikutnya atau halaman baru.
-            LockSupport.parkNanos(maxOf(POLL, took))
+            LockSupport.parkNanos(maxOf(if (hold != null) POLL_HELD else POLL, took))
         }
     }
 
-    /** Teks paling spesifik di titik klik. Cabang yang tidak memuat titik itu dilewati supaya cepat. */
-    private fun labelAt(root: AccessibilityNodeInfo): String? {
-        var best: String? = null
-        var bestArea = Long.MAX_VALUE
-        var visited = 0
-        val bounds = Rect()
-        fun visit(node: AccessibilityNodeInfo) {
-            if (++visited > MAX_NODES || !node.isVisibleToUser) return
-            node.getBoundsInScreen(bounds)
-            if (!bounds.contains(point.x.toInt(), point.y.toInt())) return
-            val area = bounds.width().toLong() * bounds.height()
-            val text = (node.text ?: node.contentDescription)?.toString()
-            if (!text.isNullOrBlank() && area <= bestArea) {
-                best = text
-                bestArea = area
-            }
-            for (i in 0 until node.childCount) node.getChild(i)?.let(::visit)
+    /** Arahkan ketukan berikutnya. @return alasan menahan, atau null kalau boleh mengetuk. */
+    private fun aim(root: AccessibilityNodeInfo, sameWindow: Boolean): Hold? {
+        // Di halaman baru, teks yang sama dengan yang dipilih pengguna juga boleh, apa pun bunyinya.
+        val label = baseline.label?.takeUnless { sameWindow || baseline.picker.startedOnReminder }
+        val words = (settings.tappableWords + listOfNotNull(CheckoutRules.clean(label))).distinct()
+        val buttons = ScreenReader.buttons(root, words, boxes)
+        val reminder = sameWindow && baseline.picker.startedOnReminder && buttons.none { original in it }
+        when (val pick = baseline.picker.pick(sameWindow, buttons, reminder)) {
+            is Pick.Wait -> return pick.why
+            is Pick.Tap -> target.spot = pick.spot
         }
-        visit(root)
-        return best
+        if (!priceGuarded || buttons.none { CheckoutRules.isButton(it.text, settings.pageKeywords) }) return null
+        val now = PriceRules.findTotal(ScreenReader.allTexts(root)) ?: return Hold.PRICE_UNKNOWN
+        total = now
+        if (now > settings.maxPrice!!) {
+            if (overLimitSince == 0L) overLimitSince = androidClock.now()
+            return Hold.PRICE_TOO_HIGH
+        }
+        overLimitSince = 0
+        return null
     }
 
-    private fun hasBuyButton(root: AccessibilityNodeInfo): Boolean =
-        listOfNotNull(CheckoutRules.BUY_WORD, baseline.label).any { word ->
-            root.findAccessibilityNodeInfosByText(word).orEmpty().any { node ->
-                node.isVisibleToUser &&
-                    (CheckoutRules.isBuyButton(node.text, baseline.label) ||
-                        CheckoutRules.isBuyButton(node.contentDescription, baseline.label)) &&
-                    coversPoint(node)
-            }
-        }
-
-    /** Teks tombol sering lebih kecil daripada tombolnya, jadi wadah yang bisa diklik ikut dihitung. */
-    private fun coversPoint(text: AccessibilityNodeInfo): Boolean {
-        val bounds = Rect()
-        var node: AccessibilityNodeInfo? = text
-        repeat(MAX_PARENTS) {
-            val n = node ?: return false
-            n.getBoundsInScreen(bounds)
-            if ((n === text || n.isClickable) && bounds.contains(point.x.toInt(), point.y.toInt())) return true
-            if (n.isClickable) return false
-            node = n.parent
-        }
-        return false
-    }
+    /** Potongan harga bisa baru masuk sesaat setelah halaman tampil, jadi jangan menyerah di bacaan pertama. */
+    private fun overLimitFor(nanos: Long) = overLimitSince != 0L && androidClock.now() - overLimitSince >= nanos
 
     companion object {
         private const val POLL = 40 * NANOS_PER_MS
+        private const val POLL_HELD = 12 * NANOS_PER_MS
+        private const val OVER_LIMIT_CONFIRM = 1_000 * NANOS_PER_MS
         private const val NO_WINDOW = -1
-        private const val MAX_NODES = 300
-        private const val MAX_PARENTS = 4
-
-        fun isVisible(root: AccessibilityNodeInfo, keyword: String): Boolean =
-            root.findAccessibilityNodeInfosByText(keyword).orEmpty().any {
-                it.isVisibleToUser &&
-                    (CheckoutRules.matches(it.text, keyword) || CheckoutRules.matches(it.contentDescription, keyword))
-            }
     }
 }

@@ -1,9 +1,11 @@
 package id.klikotomatis
 
+import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Intent
 import android.graphics.PointF
 import android.graphics.Rect
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
@@ -14,8 +16,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ScrollView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import id.klikotomatis.PrecisionTestActivity.Scene
+import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickSettings
 import id.klikotomatis.core.NANOS_PER_MS
+import id.klikotomatis.core.NANOS_PER_SEC
 import id.klikotomatis.core.Schedule
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
@@ -52,11 +57,11 @@ class AuditTest {
     private fun shell(command: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).bufferedReader().readText()
 
-    private fun <T> waitFor(what: String, timeoutMs: Long = 20_000, poll: () -> T?): T {
+    private fun <T> waitFor(what: String, timeoutMs: Long = 20_000, everyMs: Long = 50, poll: () -> T?): T {
         val end = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < end) {
             poll()?.let { return it }
-            Thread.sleep(50)
+            Thread.sleep(everyMs)
         }
         throw AssertionError("Terlalu lama menunggu $what")
     }
@@ -76,6 +81,9 @@ class AuditTest {
     fun setUp() {
         shell("input keyevent KEYCODE_WAKEUP")
         shell("wm dismiss-keyguard")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shell("pm grant ${inst.targetContext.packageName} android.permission.POST_NOTIFICATIONS")
+        }
         if (ClickerService.instance == null) {
             val name = "${inst.targetContext.packageName}/${ClickerService::class.java.name}"
             shell("settings delete secure enabled_accessibility_services")
@@ -133,10 +141,11 @@ class AuditTest {
         root?.let { tree(it, 0) }
     }
 
-    private fun openTestScreen(samePage: Boolean = false) {
+    private fun openTestScreen(scene: Scene? = null, sheetAfter: Int = 10) {
         inst.targetContext.startActivity(
             Intent(inst.targetContext, PrecisionTestActivity::class.java)
-                .putExtra(PrecisionTestActivity.EXTRA_SAME_PAGE, samePage)
+                .putExtra(PrecisionTestActivity.EXTRA_SCENE, scene?.name)
+                .putExtra(PrecisionTestActivity.EXTRA_SHEET_AFTER, sheetAfter)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         waitFor("layar uji") { node("Mulai uji", exact = true) }
@@ -156,8 +165,9 @@ class AuditTest {
         val first = number("diterima ([+-][\\d,]+) ms dari jadwal")
         val received = number("(\\d+) klik diterima dari")?.toInt()
         val gap = number("Jeda rata-rata ([\\d,]+) ms")
-        val jitter = number("goyangan ([\\d,]+) ms")
-        val afterCheckout = number("(\\d+) klik masih masuk")?.toInt()
+        val gapP95 = number("95% di bawah ([\\d,]+) ms")
+        val onOrder = number("(\\d+) klik mengenai Buat Pesanan")?.toInt()
+        val onReminder = number("(\\d+) klik mengenai Ingatkan Saya")?.toInt()
     }
 
     /** Simpan setelan, tekan "Mulai uji" di layar, tunggu hasilnya. Layar uji berjalan di proses lain. */
@@ -196,23 +206,31 @@ class AuditTest {
     @Test
     fun c_klikPertamaDanJeda() {
         openTestScreen()
-        val firsts = ArrayList<Double>()
         for (gap in listOf(30, 40, 50)) {
             val r = runTest(base.copy(gapMs = gap))
             audit(
-                "jeda $gap ms selama 3 dtk: klik pertama %+.1f ms (kirim %+.1f), diterima ${r.received}/${r.report.clicks}, rata-rata %.1f ms, goyangan %.1f ms, latensi %.1f ms, periksa layar %.1f ms, ${r.report.reason}"
-                    .format(r.first, r.report.firstClickErrorMs, r.gap, r.jitter, r.report.latencyMs, r.report.probeMs),
+                "jeda $gap ms selama 3 dtk: klik pertama %+.1f ms (kirim %+.1f), diterima ${r.received}/${r.report.clicks}, rata-rata %.1f ms, p95 %.1f ms, latensi %.1f ms, periksa layar %.1f ms, ${r.report.reason}"
+                    .format(r.first, r.report.firstClickErrorMs, r.gap, r.gapP95, r.report.latencyMs, r.report.probeMs),
             )
-            firsts += r.first!!
             assertEquals(StopReason.DURATION, r.report.reason)
             assertTrue(abs(r.received!! - r.report.clicks) <= 1, "klik hilang: ${r.received} dari ${r.report.clicks}")
         }
-        repeat(6) { firsts += runTest(base.copy(stopAfterClicks = 3)).first!! }
-        val sorted = firsts.map { abs(it) }.sorted()
-        audit("klik pertama dari ${firsts.size} jadwal: ${firsts.joinToString { "%+.1f".format(it) }} ms")
-        audit("klik pertama: median %.1f ms, terburuk %.1f ms".format(sorted[sorted.size / 2], sorted.last()))
+    }
+
+    /** Tombol "Uji 20 kali", persis seperti yang dijalankan pengguna di HP-nya. */
+    @Test
+    fun c2_uji20Kali() {
+        openTestScreen()
+        SettingsStore(inst.targetContext).save(base)
+        waitFor("tombol uji 20 kali") { node("Uji 20 kali", exact = true) }.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        // Jarang diperiksa, supaya pembacaan layar tidak ikut mengganggu pengukuran.
+        val text = waitFor("hasil 20 jadwal", 400_000, everyMs = 2_000) { node("Hasil 20 jadwal")?.text?.toString() }
+        audit("uji 20 kali: ${text.replace('\n', ' ')}")
         screenshot("uji")
-        assertTrue(sorted[sorted.size / 2] < 15, "median meleset ${sorted[sorted.size / 2]} ms")
+        val median = Regex("meleset: median ([\\d,]+) ms").find(text)!!.groupValues[1].replace(',', '.').toDouble()
+        val lost = Regex("Klik hilang: (-?\\d+) dari").find(text)!!.groupValues[1].toInt()
+        assertTrue(median < 15, "median meleset $median ms")
+        assertTrue(abs(lost) <= 1, "klik hilang: $lost")
     }
 
     @Test
@@ -224,33 +242,40 @@ class AuditTest {
         assertEquals(15, r.received)
     }
 
-    @Test
-    fun e1_alurBeliSampaiCheckout() {
-        openTestScreen()
-        assertNotNull(node("Tiru alur beli")).performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        val runs = listOf(30, 40, 40, 50, 50).map { gap -> runTest(base.copy(gapMs = gap, stopAfterMs = 10_000)) }
+    private fun assertNeverOrders(what: String, scene: Scene, gaps: List<Int>) {
+        openTestScreen(scene)
+        val runs = gaps.map { gap -> runTest(base.copy(gapMs = gap, stopAfterMs = 10_000)) }
         audit(
-            "alur beli (lembar varian, lalu checkout yang lambat dimuat): total klik ${runs.map { it.received }}, " +
-                "klik yang mengenai Buat Pesanan ${runs.map { it.afterCheckout }}, berhenti ${runs.map { it.report.reason }.distinct()}",
+            "$what: total klik ${runs.map { it.received }}, klik di Buat Pesanan ${runs.map { it.onOrder }}, " +
+                "berhenti ${runs.map { it.report.reason }.distinct()}, tertahan ${runs.map { it.report.hold }.distinct()}",
         )
-        screenshot("alur-beli")
+        screenshot("alur-${scene.name.lowercase()}")
         for (r in runs) {
             assertEquals(StopReason.CHECKED_OUT, r.report.reason)
             assertEquals("Buat Pesanan", r.report.detail)
-            assertEquals(0, r.afterCheckout, "ada klik yang mengenai Buat Pesanan")
+            assertEquals(0, r.onOrder, "ada klik yang mengenai Buat Pesanan")
         }
     }
+
+    /** Lembar varian dengan tombol di tempat lain, lalu checkout yang lambat dimuat tepat di titik klik semula. */
+    @Test
+    fun e0_tombolVarianPindah() = assertNeverOrders("alur beli, tombol varian pindah", Scene.MOVED, listOf(30, 40, 40, 50, 50))
+
+    @Test
+    fun e1_tombolVarianTetap() = assertNeverOrders("alur beli, tombol varian tetap", Scene.SAME_SPOT, listOf(30, 40, 50))
+
+    @Test
+    fun e3_satuJendela() = assertNeverOrders("alur beli dalam satu jendela", Scene.INLINE, listOf(30, 40, 40, 50, 50))
 
     /** Kasus tersulit: tombolnya berubah seketika di halaman yang sama. */
     @Test
     fun e2_checkoutDiHalamanYangSama() {
-        openTestScreen(samePage = true)
-        assertNotNull(node("Tiru alur beli")).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        openTestScreen(Scene.SWAP)
         val extra = listOf(30, 40, 40, 50, 50).map { gap ->
             val r = runTest(base.copy(gapMs = gap, stopAfterMs = 10_000))
             assertEquals(StopReason.CHECKED_OUT, r.report.reason)
             assertEquals("Buat Pesanan", r.report.detail)
-            r.afterCheckout!!
+            r.onOrder!!
         }
         audit("tombol berubah jadi Buat Pesanan di klik ke-20; klik yang masih masuk sesudahnya (5 uji): $extra")
         screenshot("checkout")
@@ -301,6 +326,87 @@ class AuditTest {
         val r = waitFor("berhenti", 25_000) { finished() }
         audit("tombol volume: ${r.reason}")
         assertEquals(StopReason.USER_STOP, r.reason)
+    }
+
+    /** Harga di halaman tiruan Rp99.000. */
+    @Test
+    fun e4_hargaMaksimum() {
+        openTestScreen(Scene.MOVED)
+        val flow = base.copy(stopAfterMs = 10_000)
+        val stopped = runTest(flow.copy(maxPrice = 50_000))
+        audit("berhenti di checkout, batas Rp50.000: ${stopped.report.shortText().replace('\n', ' ')}")
+        assertEquals(StopReason.CHECKED_OUT, stopped.report.reason)
+        assertEquals(99_000L, stopped.report.total)
+        assertTrue(stopped.report.tooExpensive)
+        assertEquals(0, stopped.onOrder)
+        screenshot("harga")
+
+        val buy = flow.copy(checkoutStage = CheckoutStage.ORDER_PLACED)
+        val refused = List(3) { runTest(buy.copy(maxPrice = 98_999)) }
+        audit("sampai pesanan dibuat, batas Rp98.999: ${refused.map { it.report.reason }}, klik di Buat Pesanan ${refused.map { it.onOrder }}")
+        val ordered = List(3) { runTest(buy.copy(maxPrice = 99_000)) }
+        audit("sampai pesanan dibuat, batas Rp99.000: ${ordered.map { it.report.reason }}, klik di Buat Pesanan ${ordered.map { it.onOrder }}")
+        for (r in refused) {
+            assertEquals(StopReason.PRICE_TOO_HIGH, r.report.reason)
+            assertEquals(0, r.onOrder, "Buat Pesanan ditekan walau harganya melewati batas")
+        }
+        for (r in ordered) {
+            assertEquals(StopReason.CHECKED_OUT, r.report.reason)
+            assertEquals("Pesanan Berhasil", r.report.detail)
+            assertTrue(r.onOrder!! >= 1)
+        }
+    }
+
+    @Test
+    fun e5_ingatkanSaya() {
+        openTestScreen(Scene.REMINDER)
+        val runs = List(3) { runTest(base) }
+        audit(
+            "tombol \"Ingatkan Saya\" sampai 300 ms setelah jam mulai: klik di Ingatkan Saya ${runs.map { it.onReminder }}, " +
+                "klik pertama di tombol beli ${runs.joinToString { "%+.0f".format(it.first) }} ms",
+        )
+        for (r in runs) {
+            assertEquals(0, r.onReminder)
+            assertTrue(r.received!! > 10, "klik tidak dilanjutkan setelah tombolnya berubah")
+        }
+    }
+
+    /** Ketukan pembuka membuka lembar varian, lalu klik pertama tepat di jamnya di tombol yang sudah pindah. */
+    @Test
+    fun e6_ketukanPembuka() {
+        openTestScreen(Scene.MOVED, sheetAfter = 1)
+        val runs = List(3) { runTest(base.copy(stopAfterMs = 10_000, openerMs = ClickSettings.DEFAULT_OPENER_MS)) }
+        audit("ketukan pembuka 800 ms lebih awal: klik pertama di lembar varian ${runs.joinToString { "%+.1f".format(it.first) }} ms, ${runs.map { it.report.reason }}")
+        for (r in runs) {
+            assertTrue(r.report.openerSent)
+            assertEquals(StopReason.CHECKED_OUT, r.report.reason)
+            assertEquals(0, r.onOrder)
+            assertTrue(abs(r.first!!) < 30, "klik pertama meleset ${r.first} ms")
+        }
+    }
+
+    /** Layanan dimatikan saat jadwal terpasang, lalu alarm sistem yang memeriksanya tanpa layanan. */
+    @Test
+    fun j_layananDimatikan() {
+        val notifications = inst.targetContext.getSystemService(NotificationManager::class.java)
+        notifications.cancelAll()
+        val at = Schedule.fromEpochNanos(SyncManager.serverNow()!! + 600 * NANOS_PER_SEC)
+        assertNull(onMain { service.controller.start(base.copy(startAt = at), PointF(300f, 900f), immediate = false) })
+        shell("settings delete secure enabled_accessibility_services")
+        val shown = waitFor("notifikasi jadwal terputus") { notifications.activeNotifications.firstOrNull() }
+        audit("layanan dimatikan saat menunggu: \"${shown.notification.extras.getCharSequence("android.title")}\"")
+        assertNull(ClickerService.instance)
+
+        notifications.cancelAll()
+        waitFor("notifikasi hilang") { if (notifications.activeNotifications.isEmpty()) true else null }
+        val started = SystemClock.elapsedRealtime()
+        Watchdog.armed(inst.targetContext, "uji alarm")
+        waitFor("alarm pengawas", 90_000, everyMs = 500) { notifications.activeNotifications.firstOrNull() }
+        audit("alarm pengawas tanpa layanan: memberi tahu setelah ${(SystemClock.elapsedRealtime() - started) / 1000} dtk")
+        shell("cmd statusbar expand-notifications")
+        screenshot("terputus")
+        shell("cmd statusbar collapse")
+        notifications.cancelAll()
     }
 
     @Test

@@ -21,6 +21,15 @@ class SettingsStore(context: Context) {
         get() = prefs.getInt("jumlah", 100)
         set(v) = prefs.edit().putInt("jumlah", v).apply()
 
+    var maxPrice: Long
+        get() = prefs.getLong("harga_maks", 100_000)
+        set(v) = prefs.edit().putLong("harga_maks", v).apply()
+
+    /** Kata kunci checkout pernah terbukti terbaca di Shopee di HP ini. */
+    var checkoutChecked: Boolean
+        get() = prefs.getBoolean("checkout_terbaca", false)
+        set(v) = prefs.edit().putBoolean("checkout_terbaca", v).apply()
+
     var point: PointF?
         get() = if (prefs.contains("x")) PointF(prefs.getFloat("x", 0f), prefs.getFloat("y", 0f)) else null
         set(v) {
@@ -36,7 +45,8 @@ class SettingsStore(context: Context) {
         }
         return ClickSettings(
             startAt = startAt,
-            autoLead = prefs.getBoolean("lead_otomatis", false),
+            autoLead = prefs.getBoolean("lead_otomatis", true),
+            openerMs = if (prefs.getBoolean("pembuka", false)) ClickSettings.DEFAULT_OPENER_MS else null,
             gapMs = prefs.getInt("jeda", 40),
             stopAfterMs = if (prefs.getBoolean("pakai_durasi", true)) durationMs else null,
             stopAfterClicks = if (prefs.getBoolean("pakai_jumlah", false)) clickLimit else null,
@@ -48,6 +58,8 @@ class SettingsStore(context: Context) {
             },
             pageKeywords = keywords("kata_halaman", CheckoutRules.PAGE_KEYWORDS),
             orderKeywords = keywords("kata_pesanan", CheckoutRules.ORDER_KEYWORDS),
+            buyKeywords = keywords("kata_beli", CheckoutRules.BUY_KEYWORDS),
+            maxPrice = if (prefs.getBoolean("pakai_harga", false)) maxPrice else null,
         )
     }
 
@@ -55,6 +67,7 @@ class SettingsStore(context: Context) {
         prefs.edit()
             .putString("mulai", Schedule.format(s.startAt))
             .putBoolean("lead_otomatis", s.autoLead)
+            .putBoolean("pembuka", s.openerMs != null)
             .putInt("jeda", s.gapMs)
             .putBoolean("pakai_durasi", s.stopAfterMs != null)
             .putBoolean("pakai_jumlah", s.stopAfterClicks != null)
@@ -62,15 +75,18 @@ class SettingsStore(context: Context) {
             .putBoolean("sampai_pesanan", s.checkoutStage == CheckoutStage.ORDER_PLACED)
             .putString("kata_halaman", s.pageKeywords.joinToString("\n"))
             .putString("kata_pesanan", s.orderKeywords.joinToString("\n"))
+            .putString("kata_beli", s.buyKeywords.joinToString("\n"))
+            .putBoolean("pakai_harga", s.maxPrice != null)
             .apply()
         s.stopAfterMs?.let { durationMs = it }
         s.stopAfterClicks?.let { clickLimit = it }
+        s.maxPrice?.let { maxPrice = it }
     }
 
     private fun keywords(key: String, default: List<String>) =
         prefs.getString(key, null)?.let { CheckoutRules.parseKeywords(it) } ?: default
 
     private companion object {
-        val DEFAULT_TIME: LocalTime = LocalTime.of(11, 59, 59, 858_000_000)
+        val DEFAULT_TIME: LocalTime = LocalTime.NOON
     }
 }

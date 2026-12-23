@@ -1,5 +1,6 @@
 package id.klikotomatis
 
+import android.app.KeyguardManager
 import android.graphics.PointF
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +9,7 @@ import android.os.Process
 import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickEngine
 import id.klikotomatis.core.ClickSettings
+import id.klikotomatis.core.Hold
 import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.NANOS_PER_SEC
 import id.klikotomatis.core.PreciseWaiter
@@ -16,8 +18,10 @@ import id.klikotomatis.core.RunSignals
 import id.klikotomatis.core.Schedule
 import id.klikotomatis.core.ScreenGuard
 import id.klikotomatis.core.ServerTime
+import id.klikotomatis.core.Spot
 import id.klikotomatis.core.StopReason
 import id.klikotomatis.core.SyncQuality
+import id.klikotomatis.core.TapTarget
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -59,6 +63,7 @@ class RunController(private val service: ClickerService) {
     private var watcher: ScreenWatcher? = null
 
     val clicks: Int get() = signals.clicks
+    val hold: Hold? get() = watcher?.hold
 
     /**
      * Pasang jadwal, atau mulai segera kalau [immediate]. Panggil dari thread utama.
@@ -69,11 +74,13 @@ class RunController(private val service: ClickerService) {
         point: PointF,
         immediate: Boolean,
         isTest: Boolean = false,
+        record: Boolean = true,
         onFinished: (RunReport) -> Unit = {},
     ): String? {
         if (phase != Phase.IDLE) return "Masih ada proses yang berjalan."
         settings.problem()?.let { return it }
         if (!power.isInteractive) return "Layar mati."
+        if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return "Layar masih terkunci."
         if (!immediate) schedulingProblem(settings)?.let { return it }
 
         if (isTest) service.panel.show(withMarker = false) else if (!service.panel.visible) service.panel.show()
@@ -89,7 +96,8 @@ class RunController(private val service: ClickerService) {
             immediate -> "Mulai langsung"
             else -> Schedule.format(settings.startAt)
         }
-        Thread({ execute(settings, point, immediate, title, onFinished) }, "klik").start()
+        Watchdog.armed(service, title)
+        Thread({ execute(settings, point, immediate, title, record, onFinished) }, "klik").start()
         return null
     }
 
@@ -126,6 +134,7 @@ class RunController(private val service: ClickerService) {
         point: PointF,
         immediate: Boolean,
         title: String,
+        record: Boolean,
         onFinished: (RunReport) -> Unit,
     ) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
@@ -139,11 +148,15 @@ class RunController(private val service: ClickerService) {
             if (wakeLock.isHeld) wakeLock.release()
         }
         val cancelledEarly = report.clicks == 0 && report.reason == StopReason.USER_STOP
-        if (!cancelledEarly) RunHistory(service).add(report)
+        if (record && !cancelledEarly) RunHistory(service).add(report)
         lastReport = report
         main.post {
             phase = Phase.IDLE
-            service.setVolumeKeyStops(false)
+            // Kalau layanannya yang dimatikan, catatan jadwal sudah diurus saat itu juga.
+            if (ClickerService.instance === service) {
+                Watchdog.disarmed(service)
+                service.setVolumeKeyStops(false)
+            }
             service.panel.showMarker()
             onFinished(report)
         }
@@ -157,19 +170,28 @@ class RunController(private val service: ClickerService) {
             countDown(settings, signals)
             signals.stop?.let { return aborted(it) }
         }
+        Watchdog.scheduleCheck(service) // jangan berbunyi tepat di waktu mulai
         // Mulai titik ini jam tidak lagi diubah, supaya jadwal tidak melompat di detik terakhir.
         val time = SyncManager.current
         val latency = measureLatency(settings.touchMs, signals)
         signals.stop?.let { return aborted(it) }
         if (latency == null) return aborted(StopReason.GESTURE_FAILED)
 
-        // Dalam mode "sampai pesanan dibuat" ketukan memang boleh menembus halaman checkout.
-        val strict = settings.stopOnCheckout && settings.checkoutStage == CheckoutStage.PAGE_OPENED
-        val guard = ScreenGuard(strict, settings.gapMs * NANOS_PER_MS)
-        val watcher = ScreenWatcher(service, settings, point, signals, guard)
+        val guard = ScreenGuard(
+            strict = settings.stopOnCheckout,
+            gapNanos = settings.gapMs * NANOS_PER_MS,
+            patient = settings.checkoutStage == CheckoutStage.ORDER_PLACED,
+        )
+        val original = Spot(point.x, point.y)
+        val target = TapTarget(original)
+        val watcher = ScreenWatcher(service, settings, original, target, service.panel.screenWidth(), signals, guard)
         val baseline = watcher.captureBaseline()
-        if (baseline.alreadyVisible.isNotEmpty()) {
-            note = "\"${baseline.alreadyVisible.first()}\" sudah ada di layar, jadi diabaikan."
+        note = when {
+            baseline.picker.startedOnReminder && settings.stopOnCheckout ->
+                "Tombolnya masih \"${baseline.label}\". Klik dimulai begitu berubah jadi tombol beli."
+            baseline.alreadyVisible.isNotEmpty() ->
+                "\"${baseline.alreadyVisible.first()}\" sudah ada di layar, jadi diabaikan."
+            else -> null
         }
         onMain { service.panel.hideMarker() }
 
@@ -185,7 +207,7 @@ class RunController(private val service: ClickerService) {
         val waiter = PreciseWaiter(androidClock)
         // Pemantau baru bekerja setelah ketukan pertama, supaya T0 tidak berebut thread layar target.
         watcher.start()
-        val tapper = GestureTapper(service, point.x, point.y, settings.touchMs)
+        val tapper = GestureTapper(service, target, settings.touchMs)
 
         val result = ClickEngine(androidClock, waiter, tapper, signals, guard)
             .run(
@@ -194,15 +216,23 @@ class RunController(private val service: ClickerService) {
                     gapNanos = settings.gapMs * NANOS_PER_MS,
                     stopAfterNanos = settings.stopAfterMs?.let { it * NANOS_PER_MS },
                     stopAfterClicks = settings.stopAfterClicks,
+                    openerAtNanos = settings.openerMs?.takeIf { !immediate }?.let { fireAt - it * NANOS_PER_MS },
                 ),
             )
+        val atCheckoutPage = result.reason == StopReason.CHECKED_OUT && settings.checkoutStage == CheckoutStage.PAGE_OPENED &&
+            watcher.detail in settings.pageKeywords
+        if (atCheckoutPage) watcher.waitForTotal(if (settings.maxPrice != null) 2_500 else 600)
         return RunReport(
             title = title,
             clicks = result.clicks,
             cancelled = result.cancelled,
             reason = result.reason,
             detail = watcher.detail,
-            pausedOnNewPage = watcher.pausedOnNewPage,
+            hold = watcher.hold,
+            openerSent = result.openerSent,
+            total = watcher.total,
+            maxPrice = settings.maxPrice,
+            atCheckoutPage = atCheckoutPage,
             firstClickErrorMs = if (immediate) null else result.firstDispatchNanos?.let { (it - fireAt) / 1e6 },
             averageGapMs = result.averageGapNanos?.let { it / 1e6 },
             latencyMs = latency / 1e6,
@@ -245,7 +275,7 @@ class RunController(private val service: ClickerService) {
         onMain { spot = panel.beginLatencyTest() }
         try {
             val target = spot ?: return null
-            val tapper = GestureTapper(service, target.x, target.y, touchMs)
+            val tapper = GestureTapper(service, TapTarget(Spot(target.x, target.y)), touchMs)
             val samples = ArrayList<Long>()
             repeat(LATENCY_TAPS) {
                 if (signals.stop != null) return null

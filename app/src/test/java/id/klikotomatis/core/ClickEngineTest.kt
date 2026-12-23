@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ClickEngineTest {
@@ -41,8 +42,10 @@ class ClickEngineTest {
             result(taps.size)
         }, signals, guard)
 
-        fun run(gap: Long, duration: Long? = null, clicks: Int? = null, startIn: Long = 3_000) =
-            engine.run(RunPlan(now + ms(startIn), ms(gap), duration?.let { ms(it) }, clicks))
+        fun run(gap: Long, duration: Long? = null, clicks: Int? = null, startIn: Long = 3_000, opener: Long? = null) =
+            engine.run(
+                RunPlan(now + ms(startIn), ms(gap), duration?.let { ms(it) }, clicks, opener?.let { now + ms(startIn - it) }),
+            )
     }
 
     @Test
@@ -191,6 +194,45 @@ class ClickEngineTest {
         w.run(gap = 40, duration = 2_000)
         assertEquals(3, w.taps.count { it > at && it < at + ms(900) })
         assertTrue(w.taps.any { it >= at + ms(900) })
+    }
+
+    @Test
+    fun `ketukan pembuka lalu rentetan tepat pada jamnya`() {
+        val w = World()
+        w.probing(probeMs = 8)
+        val target = w.now + ms(3_000)
+        val r = w.run(gap = 40, clicks = 5, opener = 800)
+        assertTrue(abs(w.taps[0] - (target - ms(800))) < ms(1))
+        assertTrue(abs(w.taps[1] - target) < ms(1))
+        assertEquals(6, w.taps.size)
+        assertEquals(5, r.clicks)
+        assertTrue(r.openerSent)
+    }
+
+    @Test
+    fun `ketukan yang diblokir menunggu sampai titiknya layak`() {
+        val w = World()
+        w.probing(probeMs = 8)
+        w.guard.block()
+        val ready = w.now + ms(3_000 + 320)
+        w.events[ready] = { w.guard.probeStarted(ready); w.guard.probeEnded(clean = true) }
+        val r = w.run(gap = 40, duration = 1_000)
+        assertTrue(w.taps.first() in ready..ready + ms(2))
+        assertEquals(StopReason.DURATION, r.reason)
+        // Pemeriksaan yang gagal membaca layar tidak membuka blokir.
+        val g = ScreenGuard(strict = true, gapNanos = ms(40)).apply { block(); probeEnded(clean = false, blocked = null) }
+        assertTrue(!g.mayTap(ms(99_000)))
+    }
+
+    @Test
+    fun `kalau Buat Pesanan boleh ditekan tiap ketukan menunggu pemeriksaan`() {
+        val usual = ScreenGuard(strict = true, gapNanos = ms(40)).apply { tapDone(0) }
+        val patient = ScreenGuard(strict = true, gapNanos = ms(40), patient = true).apply { tapDone(0) }
+        assertTrue(usual.mayTap(ms(500)))
+        assertFalse(patient.mayTap(ms(500)), "layar belum diperiksa sesudah ketukan terakhir")
+        patient.probeStarted(ms(510))
+        patient.probeEnded(clean = true)
+        assertTrue(patient.mayTap(ms(520)))
     }
 
     @Test

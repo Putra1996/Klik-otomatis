@@ -2,7 +2,7 @@ package id.klikotomatis.core
 
 enum class StopReason {
     DURATION, CLICK_LIMIT, CHECKED_OUT, LEFT_APP, USER_STOP, TOUCH_CONFLICT, SCREEN_OFF, SCREEN_ROTATED, GESTURE_FAILED,
-    HARD_LIMIT
+    HARD_LIMIT, PRICE_TOO_HIGH
 }
 
 enum class TapResult { COMPLETED, CANCELLED, REJECTED, TIMEOUT }
@@ -33,6 +33,8 @@ data class RunPlan(
     val gapNanos: Long,
     val stopAfterNanos: Long?,
     val stopAfterClicks: Int?,
+    /** Waktu ketukan pembuka; tidak dihitung sebagai klik. */
+    val openerAtNanos: Long? = null,
 )
 
 data class EngineResult(
@@ -42,6 +44,7 @@ data class EngineResult(
     /** Waktu kirim tiap ketukan (monotonic). */
     val dispatchedAt: LongArray,
     val endedAtNanos: Long,
+    val openerSent: Boolean = false,
 ) {
     val firstDispatchNanos: Long? get() = dispatchedAt.firstOrNull()
     val averageGapNanos: Long?
@@ -81,6 +84,14 @@ class ClickEngine(
             else -> null
         }
 
+        var openerSent = false
+        if (plan.openerAtNanos != null) {
+            waiter.waitUntil(plan.openerAtNanos, FIRST_TAP_SPIN) { signals.stop == null }
+            if (signals.stop == null && guard.mayTap(clock.now())) {
+                openerSent = tapper.tap() != TapResult.REJECTED
+                guard.tapDone(clock.now())
+            }
+        }
         waiter.waitUntil(plan.fireAtNanos, FIRST_TAP_SPIN) { signals.stop == null }
 
         var slot = plan.fireAtNanos
@@ -117,7 +128,7 @@ class ClickEngine(
                 reason = stopReason()
             }
         }
-        return EngineResult(reason, clicks, cancelled, times.copyOf(taps), clock.now())
+        return EngineResult(reason, clicks, cancelled, times.copyOf(taps), clock.now(), openerSent)
     }
 
     companion object {

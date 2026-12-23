@@ -1,6 +1,8 @@
 package id.klikotomatis
 
 import android.content.Context
+import id.klikotomatis.core.Hold
+import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
 import java.util.Locale
@@ -28,12 +30,34 @@ data class RunReport(
     val probeMs: Double? = null,
     /** Jam server yang dikunci untuk run ini. */
     val time: ServerTime? = null,
-    /** Saat berakhir, ketukan sedang ditahan karena halaman sudah berganti tanpa tombol beli. */
-    val pausedOnNewPage: Boolean = false,
+    /** Alasan ketukan sedang ditahan saat proses berakhir. */
+    val hold: Hold? = null,
+    val openerSent: Boolean = false,
+    /** Total di halaman checkout, kalau terbaca. */
+    val total: Long? = null,
+    val maxPrice: Long? = null,
+    /** Berhenti di halaman checkout, dan "Buat Pesanan" belum ditekan. */
+    val atCheckoutPage: Boolean = false,
 ) {
+    /** Harga di halaman checkout melewati batas pengguna. */
+    val tooExpensive: Boolean
+        get() = reason == StopReason.PRICE_TOO_HIGH || atCheckoutPage && maxPrice != null && total != null && total > maxPrice
+
+    private fun priceText(): String? {
+        val sum = total?.let { PriceRules.format(it) }
+        val limit = maxPrice?.let { PriceRules.format(it) }
+        return when {
+            tooExpensive -> "JANGAN BELI: total $sum melewati batas $limit."
+            !atCheckoutPage -> null
+            sum == null -> "Total tidak terbaca. Periksa harganya sendiri sebelum Buat Pesanan."
+            limit != null -> "Total $sum, masih di bawah batas $limit."
+            else -> "Total $sum. Periksa dulu sebelum Buat Pesanan."
+        }
+    }
+
     fun reasonText(): String = when (reason) {
         StopReason.DURATION ->
-            if (pausedOnNewPage) "batas durasi. Klik ditahan karena halaman berganti dan tombol beli tidak ada di titik klik" else "batas durasi"
+            hold?.let { "batas durasi. Klik ditahan karena ${it.text()}" } ?: "batas durasi"
         StopReason.CLICK_LIMIT -> "jumlah klik tercapai"
         StopReason.CHECKED_OUT -> "checkout terdeteksi (\"$detail\")"
         StopReason.LEFT_APP -> "pindah ke aplikasi lain ($detail)"
@@ -43,9 +67,16 @@ data class RunReport(
         StopReason.SCREEN_ROTATED -> "layar berputar"
         StopReason.GESTURE_FAILED -> "sistem menolak sentuhan. Matikan lalu nyalakan lagi layanan aksesibilitas"
         StopReason.HARD_LIMIT -> "batas pengaman 30 detik"
+        StopReason.PRICE_TOO_HIGH -> "harga melewati batas. Buat Pesanan tidak ditekan"
     }
 
-    fun shortText(): String = "$clicks klik. Berhenti: ${reasonText()}."
+    fun shortText(): String = buildString {
+        priceText()?.let { append(it).append('\n') }
+        append("$clicks klik. Berhenti: ${reasonText()}.")
+        if (openerSent && clicks == 0 && atCheckoutPage) {
+            append(" Halaman ini dibuka ketukan pembuka, sebelum jamnya. Harganya mungkin masih normal.")
+        }
+    }
 
     fun fullText(): String = buildString {
         append(shortText())
@@ -56,6 +87,13 @@ data class RunReport(
         probeMs?.let { append("\nPemeriksaan layar ${it.oneDecimal()} ms") }
         if (cancelled > 0) append("\n$cancelled ketukan batal karena layar disentuh")
     }
+}
+
+fun Hold.text(): String = when (this) {
+    Hold.SALE_NOT_STARTED -> "tombolnya masih \"Ingatkan Saya\""
+    Hold.NO_BUY_BUTTON -> "tombol beli tidak terlihat di halaman ini"
+    Hold.PRICE_UNKNOWN -> "total harga belum terbaca"
+    Hold.PRICE_TOO_HIGH -> "total harga melewati batas"
 }
 
 /** Riwayat beberapa run terakhir, disimpan sebagai teks di HP saja. */

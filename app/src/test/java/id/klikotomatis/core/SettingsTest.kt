@@ -14,15 +14,25 @@ import kotlin.test.assertTrue
 class SettingsTest {
     @Test
     fun `tombol beli di halaman baru dikenali`() {
-        for (ok in listOf("Beli Sekarang", "beli  sekarang", "Beli", "Beli Dengan Voucher Rp99.000")) {
-            assertTrue(CheckoutRules.isBuyButton(ok, null), ok)
+        val words = CheckoutRules.BUY_KEYWORDS
+        for (ok in listOf("Beli Sekarang", "beli  sekarang", "Beli\u00A0Sekarang", "Beli", "Beli Dengan Voucher Rp99.000")) {
+            assertTrue(CheckoutRules.isButton(ok, words), ok)
         }
-        for (no in listOf(null, "", "Buat Pesanan", "Checkout", "Pembelian", "Belikan", "Beli 2 gratis 1 untuk semua produk di toko ini")) {
-            assertFalse(CheckoutRules.isBuyButton(no, "Beli Sekarang"), "$no")
+        for (no in listOf(null, "", "Buat Pesanan", "Checkout", "Pembelian", "Belikan", "Beli 2 Gratis 1", "Beli Sekarang juga sebelum promo ini berakhir")) {
+            assertFalse(CheckoutRules.isButton(no, words), "$no")
         }
-        // Teks yang ada di titik klik sebelum mulai juga boleh, apa pun bunyinya.
-        assertTrue(CheckoutRules.isBuyButton("Klaim  Voucher", "klaim voucher"))
-        assertFalse(CheckoutRules.isBuyButton("Klaim Voucher", null))
+        assertTrue(CheckoutRules.isReminder("Ingatkan Saya"))
+        assertFalse(CheckoutRules.isReminder("Beli Sekarang"))
+        assertEquals(listOf("Beli"), CheckoutRules.searchTerms(words))
+    }
+
+    @Test
+    fun `mode sampai pesanan wajib punya harga maksimum`() {
+        val s = ClickSettings(at, checkoutStage = CheckoutStage.ORDER_PLACED)
+        assertNotNull(s.problem())
+        assertNull(s.copy(maxPrice = 100_000).problem())
+        assertTrue("Buat Pesanan" in s.tappableWords)
+        assertFalse("Buat Pesanan" in ClickSettings(at).tappableWords)
     }
 
     private val originalZone = TimeZone.getDefault()

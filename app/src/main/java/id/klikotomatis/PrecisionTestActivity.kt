@@ -3,6 +3,8 @@ package id.klikotomatis
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.PointF
 import android.os.Build
@@ -21,41 +23,92 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import id.klikotomatis.core.CheckoutRules
-import kotlin.math.sqrt
+import id.klikotomatis.core.NANOS_PER_MS
+import id.klikotomatis.core.percentile
+import kotlin.math.abs
 
 /**
- * Layar latihan dengan tombol tiruan. Alur belinya meniru Shopee: lembar pilihan varian dengan tombol
- * "Beli Sekarang" lagi, lalu halaman checkout yang butuh waktu memuat, dan ketiga tombolnya ada di titik
- * yang sama. Yang diukur adalah kapan klik benar-benar *diterima*, bukan kapan
+ * Layar latihan dengan tombol tiruan. Yang diukur adalah kapan klik benar-benar *diterima*, bukan kapan
  * dikirim. Berjalan di proses terpisah, lihat [TestBridge].
+ *
+ * Alur belinya meniru Shopee: lembar pilihan varian dengan tombol "Beli Sekarang" di tempat lain, lalu
+ * halaman checkout yang butuh waktu memuat, dengan "Buat Pesanan" tepat di titik klik semula.
  */
 @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
 class PrecisionTestActivity : Activity() {
+    /** Variasi alur beli. Pengguna selalu mendapat [MOVED]; sisanya dipakai audit. */
+    enum class Scene {
+        /** Tombol di lembar varian lebih tinggi daripada tombol di halaman produk. */
+        MOVED,
+
+        /** Tombol di lembar varian tepat di titik yang sama. */
+        SAME_SPOT,
+
+        /** Lembar dan halaman checkout digambar di jendela yang sama, seperti aplikasi React Native. */
+        INLINE,
+
+        /** Tombol berubah jadi "Buat Pesanan" seketika, tanpa halaman baru. */
+        SWAP,
+
+        /** Tombolnya "Ingatkan Saya" sampai sesaat setelah jam mulai. */
+        REMINDER,
+    }
+
     private val ui by lazy { Ui(this) }
     private val received = ArrayList<Long>()
 
+    private lateinit var screen: View
     private lateinit var pad: TextView
     private lateinit var result: TextView
     private lateinit var runButton: TextView
-    private lateinit var checkoutSwitch: Switch
-    private val pages = ArrayList<Dialog>()
-    private var checkoutAt = 0
+    private lateinit var seriesButton: TextView
+    private lateinit var copyButton: View
+    private lateinit var flowSwitch: Switch
+
+    private val dialogs = ArrayList<Dialog>()
+    private val layers = ArrayList<View>()
+    private var sheetClicks = 0
+    private var orderClicks = 0
+    private var reminderClicks = 0
+    private var checkoutShown = false
+
+    private val scene: Scene?
+        get() = intent.getStringExtra(EXTRA_SCENE)?.let { Scene.valueOf(it) } ?: Scene.MOVED.takeIf { flowSwitch.isChecked }
+    private val sheetAfter: Int get() = intent.getIntExtra(EXTRA_SHEET_AFTER, 10)
+
+    /** Kesalahan klik pertama tiap jadwal, jeda antar klik, dan jumlah klik di "Uji 20 kali". */
+    private class Series {
+        val firsts = ArrayList<Double>()
+        val gaps = ArrayList<Double>()
+        var sent = 0
+        var received = 0
+    }
+
+    private var series: Series? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(buildScreen())
-        resetPad()
+        screen = buildScreen()
+        setContentView(screen)
+        reset()
     }
 
     private fun buildScreen(): View {
-        pad = pad()
+        pad = pad { onProductClick() }
         result = ui.text(
             "Uji memakai kecepatan dan aturan berhenti dari setelan Anda. Klik pertama dijadwalkan beberapa " +
                 "detik setelah Mulai uji, tepat di milidetik yang Anda atur.",
             15f,
         )
         runButton = ui.button("Mulai uji", primary = true) { runTest() }
-        checkoutSwitch = Switch(this).apply {
+        seriesButton = ui.button("Uji $SERIES_RUNS kali") {
+            if (series == null) startSeries() else stopSeries()
+        }
+        copyButton = ui.button("Salin hasil") {
+            val text = "${DeviceInfo.describe(this)}\n${result.text}"
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Uji presisi", text))
+        }.apply { visibility = View.GONE }
+        flowSwitch = Switch(this).apply {
             text = "Tiru alur beli sampai checkout"
             textSize = 15f
             setTextColor(ui.color(R.color.ink))
@@ -65,6 +118,8 @@ class PrecisionTestActivity : Activity() {
             addView(ui.text("Uji presisi", 20f, bold = true))
             addView(ui.space(8))
             addView(result, full())
+            addView(ui.space(8))
+            addView(copyButton, LinearLayout.LayoutParams(WRAP, WRAP))
         }
         val side = ui.dp(16)
         return ui.column(16).apply {
@@ -72,9 +127,12 @@ class PrecisionTestActivity : Activity() {
             // Ruang kosong di atas untuk panel melayang.
             addView(View(context), full(ui.dp(172)))
             addView(ScrollView(context).apply { addView(top) }, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            addView(checkoutSwitch, full())
-            addView(runButton, full())
-            addView(pad, full(ui.dp(150)).apply { topMargin = ui.dp(12) })
+            addView(flowSwitch, full())
+            addView(ui.row().apply {
+                addView(runButton, weight().apply { marginEnd = ui.dp(8) })
+                addView(seriesButton, weight())
+            }, full())
+            addView(pad, full(ui.dp(120)).apply { topMargin = ui.dp(12) })
             setOnApplyWindowInsetsListener { v, insets ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -87,104 +145,156 @@ class PrecisionTestActivity : Activity() {
         }
     }
 
+    override fun onStop() {
+        stopSeries()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         closePages()
         super.onDestroy()
     }
 
-    private fun pad(): TextView = ui.text("", 20f, ui.color(R.color.on_accent), bold = true).apply {
+    // ---- Tombol dan halaman tiruan ----
+
+    private fun pad(onClick: (TextView) -> Unit): TextView = ui.text("", 20f, ui.color(R.color.on_accent), bold = true).apply {
         gravity = Gravity.CENTER
-        setOnTouchListener { _, e ->
-            if (e.actionMasked == MotionEvent.ACTION_UP) onPadClick(androidClock.now())
+        isClickable = true
+        setOnTouchListener { v, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                received += androidClock.now()
+                onClick(v as TextView)
+            }
             true
         }
     }
 
-    private fun showBuy(target: TextView) {
-        target.text = "Beli Sekarang"
-        target.background = ui.rounded(ui.color(R.color.accent), 14)
+    private fun TextView.become(label: String, color: Int) {
+        text = label
+        background = ui.rounded(ui.color(color), 14)
     }
 
-    private fun showCheckout(target: TextView) {
-        checkoutAt = received.size
-        target.text = CheckoutRules.PAGE_KEYWORDS.first()
-        target.background = ui.rounded(ui.color(R.color.warn), 14)
-    }
-
-    private fun resetPad() {
+    private fun reset() {
         closePages()
         received.clear()
-        checkoutAt = 0
-        showBuy(pad)
+        sheetClicks = 0
+        orderClicks = 0
+        reminderClicks = 0
+        checkoutShown = false
+        if (scene == Scene.REMINDER) pad.become("Ingatkan Saya", R.color.muted) else pad.become("Beli Sekarang", R.color.accent)
     }
 
     private fun closePages() {
-        pages.forEach { it.dismiss() }
-        pages.clear()
+        dialogs.forEach { it.dismiss() }
+        dialogs.clear()
+        layers.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+        layers.clear()
+        screen.visibility = View.VISIBLE
     }
 
-    private fun onPadClick(at: Long) {
-        received += at
-        if (!checkoutSwitch.isChecked) return
-        val samePage = intent.getBooleanExtra(EXTRA_SAME_PAGE, false)
-        when (received.size) {
-            SHEET_AFTER -> if (!samePage) openPage("Pilih varian", 0x99000000.toInt()).let(::showBuy)
-            CHECKOUT_AFTER -> if (samePage) {
-                showCheckout(pad)
-            } else {
-                val button = openPage("Memuat halaman pembayaran", ui.color(R.color.bg))
-                button.visibility = View.INVISIBLE
-                button.postDelayed({
-                    if (pages.isNotEmpty()) {
-                        button.visibility = View.VISIBLE
-                        showCheckout(button)
-                    }
-                }, CHECKOUT_LOAD_MS)
+    private fun onProductClick() {
+        when (scene) {
+            null -> Unit
+            Scene.REMINDER -> if (pad.text != "Beli Sekarang") reminderClicks++
+            Scene.SWAP -> when {
+                checkoutShown -> onOrderClick()
+                received.size == SWAP_AFTER -> {
+                    checkoutShown = true
+                    pad.become("Buat Pesanan", R.color.warn)
+                }
             }
+            else -> if (received.size == sheetAfter) openSheet()
         }
     }
 
-    /** Halaman baru di jendela sendiri, dengan tombol persis di atas tombol yang lama. */
-    private fun openPage(title: String, background: Int): TextView {
-        val target = IntArray(2)
-        pad.getLocationOnScreen(target)
-        val button = pad()
+    private fun onOrderClick() {
+        orderClicks++
+    }
+
+    private fun openSheet() {
+        val button = pad {
+            if (++sheetClicks == SHEET_CLICKS) openCheckout()
+        }
+        button.become("Beli Sekarang", R.color.accent)
+        val lift = if (scene == Scene.SAME_SPOT) 0 else ui.dp(190)
+        openPage(0x99000000.toInt(), button, lift, ui.text("Pilih varian", 18f, Color.WHITE, bold = true))
+    }
+
+    private fun openCheckout() {
+        closePages()
+        val title = ui.text("Memuat halaman pembayaran", 18f, bold = true)
+        val button = pad { onOrderClick(); title.text = CheckoutRules.ORDER_KEYWORDS.first() }
+        button.become("Buat Pesanan", R.color.warn)
+        val total = ui.row().apply {
+            addView(ui.text("Total Pembayaran", 16f), weight())
+            addView(ui.text("Rp99.000", 16f, bold = true))
+        }
+        val content = ui.column(24).apply {
+            gravity = Gravity.CENTER
+            addView(title)
+            addView(ui.space(16))
+            addView(total, full())
+        }
+        button.visibility = View.INVISIBLE
+        total.visibility = View.INVISIBLE
+        openPage(ui.color(R.color.bg), button, 0, content)
+        // Seperti navigasi React Native: halaman sebelumnya disembunyikan, bukan ditutup.
+        if (scene == Scene.INLINE) screen.visibility = View.INVISIBLE
+        button.postDelayed({
+            if (!button.isAttachedToWindow) return@postDelayed
+            checkoutShown = true
+            title.text = "Checkout pesanan Anda hari ini di toko latihan"
+            button.visibility = View.VISIBLE
+            total.visibility = View.VISIBLE
+        }, CHECKOUT_LOAD_MS)
+    }
+
+    /** Halaman baru dengan [button] tepat di atas tombol produk, atau [lift] piksel lebih tinggi. */
+    private fun openPage(background: Int, button: TextView, lift: Int, content: View) {
+        val spot = IntArray(2)
+        pad.getLocationOnScreen(spot)
         val frame = FrameLayout(this).apply {
             setBackgroundColor(background)
+            isClickable = true
+            addView(content, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER))
             addView(button, FrameLayout.LayoutParams(pad.width, pad.height))
-            addView(
-                ui.text(title, 18f, if (background == ui.color(R.color.bg)) ui.color(R.color.ink) else Color.WHITE, bold = true),
-                FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER),
-            )
             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                 val at = IntArray(2)
                 v.getLocationOnScreen(at)
-                button.translationX = (target[0] - at[0]).toFloat()
-                button.translationY = (target[1] - at[1]).toFloat()
+                button.translationX = (spot[0] - at[0]).toFloat()
+                button.translationY = (spot[1] - at[1] - lift).toFloat()
             }
         }
-        pages += Dialog(this, android.R.style.Theme_Translucent_NoTitleBar).apply {
-            setContentView(frame, ViewGroup.LayoutParams(MATCH, MATCH))
-            show()
+        if (scene == Scene.INLINE) {
+            layers += frame
+            addContentView(frame, ViewGroup.LayoutParams(MATCH, MATCH))
+        } else {
+            dialogs += Dialog(this, android.R.style.Theme_Translucent_NoTitleBar).apply {
+                setContentView(frame, ViewGroup.LayoutParams(MATCH, MATCH))
+                show()
+            }
         }
-        return button
     }
 
+    // ---- Menjalankan uji ----
+
     private fun runTest() {
-        resetPad()
+        reset()
         runButton.isEnabled = false
+        if (series == null) seriesButton.isEnabled = false
+        copyButton.visibility = View.GONE
         val at = IntArray(2)
         pad.getLocationOnScreen(at)
         val center = PointF(at[0] + pad.width / 2f, at[1] + pad.height / 2f)
-        TestBridge.request(this, center, object : ResultReceiver(Handler(Looper.getMainLooper())) {
+        TestBridge.request(this, center, quick = series != null, object : ResultReceiver(Handler(Looper.getMainLooper())) {
             override fun onReceiveResult(code: Int, data: Bundle) {
                 when (code) {
                     TestBridge.PROBLEM -> {
                         result.text = data.getString(TestBridge.TEXT)
-                        runButton.isEnabled = true
+                        series = null
+                        ready()
                     }
-                    TestBridge.SCHEDULED ->
-                        result.text = "Klik pertama dijadwalkan pada ${data.getString(TestBridge.TEXT)}.\nJangan sentuh layar."
+                    TestBridge.SCHEDULED -> onScheduled(data)
                     // Beri waktu ketukan terakhir masuk sebelum dihitung.
                     TestBridge.FINISHED -> pad.postDelayed({ finish(data) }, 200)
                 }
@@ -192,40 +302,107 @@ class PrecisionTestActivity : Activity() {
         })
     }
 
+    private fun onScheduled(data: Bundle) {
+        val s = series
+        result.text = if (s == null) {
+            "Klik pertama dijadwalkan pada ${data.getString(TestBridge.TEXT)}.\nJangan sentuh layar."
+        } else {
+            "Uji ke-${s.firsts.size + 1} dari $SERIES_RUNS. Jangan sentuh layar."
+        }
+        if (scene == Scene.REMINDER) {
+            val wait = (data.getLong(TestBridge.TARGET) - androidClock.now()) / NANOS_PER_MS + SALE_LATE_MS
+            pad.postDelayed({ pad.become("Beli Sekarang", R.color.accent) }, wait)
+        }
+    }
+
+    private fun ready() {
+        runButton.isEnabled = true
+        seriesButton.isEnabled = true
+        seriesButton.text = if (series == null) "Uji $SERIES_RUNS kali" else "Hentikan uji"
+    }
+
     private fun finish(data: Bundle) {
         closePages()
-        runButton.isEnabled = true
+        val target = if (data.containsKey(TestBridge.TARGET)) data.getLong(TestBridge.TARGET) else null
+        // Ketukan pembuka datang jauh sebelum jadwal dan bukan klik pertama.
+        val main = if (target == null) received else received.filter { it > target - 250 * NANOS_PER_MS }
+        val first = main.firstOrNull()?.let { t -> target?.let { (t - it) / 1e6 } }
+        val gaps = main.zipWithNext { a, b -> (b - a) / 1e6 }
+        val s = series
+        if (s != null) {
+            continueSeries(s, data, first, gaps)
+            return
+        }
+        ready()
+        copyButton.visibility = View.VISIBLE
         val reason = data.getString(TestBridge.TEXT)
-        val first = received.firstOrNull()
-        result.text = if (first == null) {
-            "Tidak ada klik yang diterima. Berhenti: $reason."
-        } else {
-            buildString {
-                if (data.containsKey(TestBridge.TARGET)) {
-                    val error = (first - data.getLong(TestBridge.TARGET)) / 1e6
-                    append("Klik pertama diterima ${error.signedMs()} dari jadwal.\n")
-                }
-                append("${received.size} klik diterima dari ${data.getInt(TestBridge.CLICKS)} yang dikirim.\n")
-                val gaps = received.zipWithNext { a, b -> (b - a) / 1e6 }
-                if (gaps.isNotEmpty()) {
-                    val mean = gaps.average()
-                    val jitter = sqrt(gaps.sumOf { (it - mean) * (it - mean) } / gaps.size)
-                    append("Jeda rata-rata ${mean.oneDecimal()} ms, goyangan ${jitter.oneDecimal()} ms.\n")
-                }
-                append("Latensi sentuhan ${data.getDouble(TestBridge.LATENCY).oneDecimal()} ms (sudah dikompensasi).\n")
-                append("Berhenti: $reason.")
-                if (checkoutAt > 0) {
-                    append("\n${received.size - checkoutAt} klik masih masuk setelah tombol Buat Pesanan muncul.")
-                }
+        result.text = buildString {
+            data.getString(TestBridge.PRICE)?.takeIf { it.isNotEmpty() }?.let { append(it).append('\n') }
+            if (received.isEmpty()) {
+                append("Tidak ada klik yang diterima. Berhenti: $reason.")
+                return@buildString
             }
+            first?.let { append("Klik pertama diterima ${it.signedMs()} dari jadwal.\n") }
+            append("${received.size} klik diterima dari ${data.getInt(TestBridge.CLICKS)} yang dikirim.\n")
+            if (gaps.isNotEmpty()) {
+                append("Jeda rata-rata ${gaps.average().oneDecimal()} ms, 95% di bawah ${gaps.percentile(95.0).oneDecimal()} ms.\n")
+            }
+            append("Latensi sentuhan ${data.getDouble(TestBridge.LATENCY).oneDecimal()} ms (sudah dikompensasi).\n")
+            append("Berhenti: $reason.")
+            if (checkoutShown) append("\n$orderClicks klik mengenai Buat Pesanan.")
+            if (scene == Scene.REMINDER) append("\n$reminderClicks klik mengenai Ingatkan Saya.")
+        }
+    }
+
+    // ---- Uji 20 kali ----
+
+    private fun startSeries() {
+        flowSwitch.isChecked = false
+        series = Series()
+        runTest()
+        ready()
+        runButton.isEnabled = false
+    }
+
+    private fun stopSeries() {
+        val s = series ?: return
+        series = null
+        showSeries(s)
+        // Jadwal yang sedang berjalan akan selesai sendiri; tombol STOP ada di panel.
+        ready()
+    }
+
+    private fun continueSeries(s: Series, data: Bundle, first: Double?, gaps: List<Double>) {
+        if (first != null) s.firsts += first
+        s.gaps += gaps
+        s.sent += data.getInt(TestBridge.CLICKS)
+        s.received += received.size
+        if (data.getBoolean(TestBridge.ABORTED) || s.firsts.size >= SERIES_RUNS) stopSeries() else runTest()
+    }
+
+    private fun showSeries(s: Series) {
+        if (s.firsts.isEmpty()) return
+        val errors = s.firsts.map { abs(it) }
+        copyButton.visibility = View.VISIBLE
+        result.text = buildString {
+            append("Hasil ${s.firsts.size} jadwal.\n")
+            append("Klik pertama meleset: median ${errors.percentile(50.0).oneDecimal()} ms, ")
+            append("p95 ${errors.percentile(95.0).oneDecimal()} ms, terburuk ${errors.max().oneDecimal()} ms.\n")
+            append("Jeda klik: median ${s.gaps.percentile(50.0).oneDecimal()} ms, p95 ${s.gaps.percentile(95.0).oneDecimal()} ms.\n")
+            append("Klik hilang: ${s.sent - s.received} dari ${s.sent}.\n")
+            append("Diukur terhadap jam server versi aplikasi. Jam Shopee sendiri hanya diketahui sampai ±0,1 detik.\n")
+            append("Rincian: ${s.firsts.joinToString("  ") { it.oneDecimal() }}")
         }
     }
 
     companion object {
-        /** Tombol berubah di halaman yang sama, tanpa lembar varian. Dipakai audit. */
-        const val EXTRA_SAME_PAGE = "satu-halaman"
-        private const val SHEET_AFTER = 10
-        private const val CHECKOUT_AFTER = 20
+        /** Nama [Scene]; dipakai audit. */
+        const val EXTRA_SCENE = "alur"
+        const val EXTRA_SHEET_AFTER = "lembar-setelah"
+        const val SERIES_RUNS = 20
+        private const val SHEET_CLICKS = 10
+        private const val SWAP_AFTER = 20
         private const val CHECKOUT_LOAD_MS = 700L
+        private const val SALE_LATE_MS = 300L
     }
 }
