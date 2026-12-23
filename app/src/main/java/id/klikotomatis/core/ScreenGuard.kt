@@ -5,8 +5,9 @@ package id.klikotomatis.core
  *
  * Bahayanya: "Beli Sekarang" dan "Buat Pesanan" bisa berada di titik yang sama. Karena itu dalam mode
  * [strict] ketukan dan pemeriksaan berjalan bergantian: ketukan berikutnya baru dikirim setelah layar
- * diperiksa ulang *sesudah* ketukan sebelumnya. Supaya aplikasi yang lambat tidak mematikan kecepatan,
- * penantian ini dibatasi, dan batasnya baru dilonggarkan setelah ada tanda halaman berpindah.
+ * diperiksa ulang *sesudah* ketukan sebelumnya. Di halaman awal penantian ini dibatasi supaya aplikasi
+ * yang lambat tidak mematikan kecepatan. Setelah halaman berpindah tidak ada batasnya: lebih baik berhenti
+ * mengetuk daripada mengetuk halaman yang belum terbaca.
  */
 class ScreenGuard(private val strict: Boolean, gapNanos: Long) {
     private val usualWait = minOf(gapNanos, 50 * NANOS_PER_MS)
@@ -54,7 +55,7 @@ class ScreenGuard(private val strict: Boolean, gapNanos: Long) {
         if (since != NEVER && now - since in STALL..STALL_MAX) return false
         val tapEnd = lastTapEnd
         if (!strict || tapEnd == NEVER || cleanProbeStart >= tapEnd) return true
-        return now - tapEnd >= if (pageChanged) PAGE_WAIT else usualWait
+        return !pageChanged && now - tapEnd >= usualWait
     }
 
     private companion object {
@@ -62,6 +63,5 @@ class ScreenGuard(private val strict: Boolean, gapNanos: Long) {
         const val SETTLE = 200 * NANOS_PER_MS
         const val STALL = 120 * NANOS_PER_MS
         const val STALL_MAX = 2_000 * NANOS_PER_MS
-        const val PAGE_WAIT = 700 * NANOS_PER_MS
     }
 }

@@ -3,13 +3,15 @@
 set -uo pipefail
 out=audit; mkdir -p "$out"
 adb install -r -t "$1" && adb install -r -t "$2" || exit 1
+adb root >/dev/null; adb wait-for-device
+keys=$(adb shell getevent -pl 2>/dev/null | tr -d '\r' | awk '/^add device/{d=$NF} /KEY_VOLUMEDOWN/{print d; exit}')
+echo "::notice title=tombol volume::perangkat=$keys"
 sleep 45 # biarkan sistem selesai menyala, supaya yang terukur aplikasinya
 adb logcat -c
 # Tekan tombol volume fisik saat uji memintanya.
 ( adb logcat -v raw -s HOST:I | while read -r line; do
     [ "$line" = tekan-volume ] || continue
-    adb emu event send EV_KEY:KEY_VOLUMEDOWN:1 EV_SYN:0:0 >/dev/null; sleep 0.1
-    adb emu event send EV_KEY:KEY_VOLUMEDOWN:0 EV_SYN:0:0 >/dev/null
+    adb shell "sendevent $keys 1 114 1; sendevent $keys 0 0 0; sleep 0.1; sendevent $keys 1 114 0; sendevent $keys 0 0 0" </dev/null
   done ) &
 helper=$!
 adb shell am instrument -w -r id.klikotomatis.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentasi.txt"

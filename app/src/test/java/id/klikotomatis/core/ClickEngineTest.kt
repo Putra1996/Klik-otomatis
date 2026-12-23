@@ -147,13 +147,23 @@ class ClickEngineTest {
     @Test
     fun `ketukan ditahan saat halaman berpindah lalu lanjut`() {
         val w = World()
-        w.guard = ScreenGuard(strict = true, gapNanos = ms(40))
+        w.probing(probeMs = 8)
         val at = w.now + ms(3_000 + 205)
         w.events[at] = { w.guard.windowChanged(at) }
         val r = w.run(gap = 40, duration = 2_000)
         assertTrue(w.taps.none { it > at && it < at + ms(200) })
         assertTrue(w.taps.any { it >= at + ms(200) })
         assertEquals(StopReason.DURATION, r.reason)
+    }
+
+    @Test
+    fun `halaman baru yang tidak terbaca tidak pernah diketuk`() {
+        val w = World()
+        w.guard = ScreenGuard(strict = true, gapNanos = ms(40)) // tidak ada pemeriksaan yang pernah berhasil
+        val at = w.now + ms(3_000 + 205)
+        w.events[at] = { w.guard.windowChanged(at) }
+        assertEquals(StopReason.DURATION, w.run(gap = 40, duration = 3_000).reason)
+        assertTrue(w.taps.isNotEmpty() && w.taps.none { it > at })
     }
 
     @Test

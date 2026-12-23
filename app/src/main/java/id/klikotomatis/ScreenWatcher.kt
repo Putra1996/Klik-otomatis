@@ -1,5 +1,6 @@
 package id.klikotomatis
 
+import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
 import id.klikotomatis.core.CheckoutRules
@@ -11,7 +12,7 @@ import id.klikotomatis.core.StopReason
 import java.util.concurrent.locks.LockSupport
 
 /** Kondisi layar sebelum mulai, supaya kata kunci yang memang sudah ada tidak dianggap checkout. */
-data class Baseline(val packageName: String?, val alreadyVisible: Set<String>)
+data class Baseline(val packageName: String?, val windowId: Int, val alreadyVisible: Set<String>)
 
 /** Memantau layar selama proses klik: kata kunci checkout, pindah aplikasi, dan layar mati. */
 class ScreenWatcher(
@@ -34,7 +35,7 @@ class ScreenWatcher(
     private var thread: Thread? = null
 
     @Volatile
-    private var baseline = Baseline(null, emptySet())
+    private var baseline = Baseline(null, -1, emptySet())
 
     @Volatile
     var detail: String? = null
@@ -43,9 +44,10 @@ class ScreenWatcher(
     /** Dijalankan dua kali: yang pertama menghangatkan jalur aksesibilitas di aplikasi target. */
     fun captureBaseline(): Baseline {
         repeat(2) {
-            val root = service.rootInActiveWindow
+            val root = activeRoot()
             baseline = Baseline(
                 root?.packageName?.toString(),
+                root?.windowId ?: -1,
                 if (root == null) emptySet() else settings.activeKeywords.filter { isVisible(root, it) }.toSet(),
             )
         }
@@ -84,12 +86,18 @@ class ScreenWatcher(
         thread?.let { LockSupport.unpark(it) }
     }
 
+    /** Di Android 13+ akar layar bisa diambil tanpa ikut menyalin puluhan elemen di bawahnya. */
+    private fun activeRoot(): AccessibilityNodeInfo? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            service.getRootInActiveWindow(0)
+        } else {
+            service.rootInActiveWindow
+        }
+
     private fun watch() {
         while (active && !tapped) LockSupport.parkNanos(20 * NANOS_PER_MS)
         val watched = CheckoutRules.watchList(settings, baseline.alreadyVisible)
-        var root: AccessibilityNodeInfo? = null
-        var rootAt = 0L
-        var rootChanges = -1
+        var windowId = baseline.windowId
         var elsewhere = 0
 
         while (active && signals.stop == null) {
@@ -100,12 +108,8 @@ class ScreenWatcher(
             val started = androidClock.now()
             val changes = windowChanges
             guard.probeStarted(started)
-            // Mengambil akar layar menyalin banyak elemen, jadi tidak dilakukan di tiap pemeriksaan.
-            if (root == null || changes != rootChanges || started - rootAt > ROOT_MAX_AGE) {
-                root = service.rootInActiveWindow
-                rootAt = started
-                rootChanges = changes
-            }
+            // Selalu diambil ulang: referensi lama tetap menjawab "bersih" walau halamannya sudah tertutup.
+            val root = activeRoot()
             val current = root?.packageName?.toString()
             val left = current != null && baseline.packageName != null &&
                 current != baseline.packageName && current != service.packageName
@@ -118,7 +122,6 @@ class ScreenWatcher(
                     signals.requestStop(StopReason.LEFT_APP)
                     return
                 }
-                root = null
                 LockSupport.parkNanos(30 * NANOS_PER_MS)
                 continue
             }
@@ -128,6 +131,11 @@ class ScreenWatcher(
                 detail = hit
                 signals.requestStop(StopReason.CHECKED_OUT)
                 return
+            }
+            if (root != null && root.windowId != windowId) {
+                // Jendela berganti sebelum kabarnya sampai lewat event.
+                windowId = root.windowId
+                guard.windowChanged(androidClock.now())
             }
             guard.probeEnded(clean = root != null && changes == windowChanges)
             val took = androidClock.now() - started
@@ -139,7 +147,6 @@ class ScreenWatcher(
 
     companion object {
         private const val POLL = 40 * NANOS_PER_MS
-        private const val ROOT_MAX_AGE = 250 * NANOS_PER_MS
 
         fun isVisible(root: AccessibilityNodeInfo, keyword: String): Boolean =
             root.findAccessibilityNodeInfosByText(keyword).orEmpty().any {

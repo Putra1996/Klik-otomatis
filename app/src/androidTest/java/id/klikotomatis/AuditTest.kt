@@ -220,9 +220,9 @@ class AuditTest {
         inst.targetContext.startActivity(
             Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
-        val menu = waitFor("menu Setelan") { node("Network & internet") }
-        Thread.sleep(3000)
-        val at = Rect().also { menu.getBoundsInScreen(it) }
+        waitFor("menu Setelan") { node("Network & internet") }
+        Thread.sleep(4000) // daftar masih bergeser saat saran Setelan dimuat
+        val at = Rect().also { waitFor("menu Setelan") { node("Network & internet") }.getBoundsInScreen(it) }
         val settings = base.copy(stopAfterMs = 10_000, pageKeywords = listOf("Airplane mode"))
         val finished = startNow(settings, PointF(at.exactCenterX(), at.exactCenterY()))
         val r = waitFor("berhenti di halaman baru", 40_000) { finished() }
