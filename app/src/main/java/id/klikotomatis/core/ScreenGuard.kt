@@ -6,10 +6,11 @@ package id.klikotomatis.core
  * Bahayanya: "Beli Sekarang" dan "Buat Pesanan" bisa berada di titik yang sama. Karena itu dalam mode
  * [strict] ketukan dan pemeriksaan berjalan bergantian: ketukan berikutnya baru dikirim setelah layar
  * diperiksa ulang *sesudah* ketukan sebelumnya. Di halaman awal penantian ini dibatasi supaya aplikasi
- * yang lambat tidak mematikan kecepatan. Setelah halaman berpindah tidak ada batasnya: lebih baik berhenti
- * mengetuk daripada mengetuk halaman yang belum terbaca.
+ * yang lambat tidak mematikan kecepatan. Setelah halaman berpindah tidak ada batasnya, dan yang berlaku
+ * hanya pemeriksaan baru yang dimulai setelah isinya sempat muncul: lebih baik berhenti mengetuk daripada
+ * mengetuk halaman yang belum terbaca.
  */
-class ScreenGuard(private val strict: Boolean, gapNanos: Long) {
+class ScreenGuard(val strict: Boolean, gapNanos: Long) {
     private val usualWait = minOf(gapNanos, 50 * NANOS_PER_MS)
 
     @Volatile private var lastTapEnd = NEVER
@@ -30,7 +31,7 @@ class ScreenGuard(private val strict: Boolean, gapNanos: Long) {
         probeSince = now
     }
 
-    /** [clean]: layar terbaca dan tidak ada tanda checkout. */
+    /** [clean]: layar terbaca, tidak ada tanda checkout, dan titik klik masih layak diketuk. */
     fun probeEnded(clean: Boolean) {
         if (clean) cleanProbeStart = probeSince
         probeSince = NEVER
@@ -54,13 +55,16 @@ class ScreenGuard(private val strict: Boolean, gapNanos: Long) {
         val since = probeSince
         if (since != NEVER && now - since in STALL..STALL_MAX) return false
         val tapEnd = lastTapEnd
-        if (!strict || tapEnd == NEVER || cleanProbeStart >= tapEnd) return true
-        return !pageChanged && now - tapEnd >= usualWait
+        if (!strict || tapEnd == NEVER) return true
+        val clean = cleanProbeStart
+        if (pageChanged) return clean >= tapEnd && clean >= holdUntil && now - clean <= FRESH
+        return clean >= tapEnd || now - tapEnd >= usualWait
     }
 
     private companion object {
         const val NEVER = Long.MIN_VALUE
         const val SETTLE = 200 * NANOS_PER_MS
+        const val FRESH = 150 * NANOS_PER_MS
         const val STALL = 120 * NANOS_PER_MS
         const val STALL_MAX = 2_000 * NANOS_PER_MS
     }

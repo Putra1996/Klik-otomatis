@@ -109,9 +109,10 @@ class AuditTest {
         service.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)
             ?.firstOrNull { it.isVisibleToUser && (!exact || it.text?.toString() == text) }
 
-    private fun openTestScreen() {
+    private fun openTestScreen(samePage: Boolean = false) {
         inst.targetContext.startActivity(
             Intent(inst.targetContext, PrecisionTestActivity::class.java)
+                .putExtra(PrecisionTestActivity.EXTRA_SAME_PAGE, samePage)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         waitFor("layar uji") { node("Mulai uji", exact = true) }
@@ -200,9 +201,27 @@ class AuditTest {
     }
 
     @Test
-    fun e_berhentiSaatCheckout() {
+    fun e1_alurBeliSampaiCheckout() {
         openTestScreen()
-        assertNotNull(node("Tiru halaman checkout")).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        assertNotNull(node("Tiru alur beli")).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val runs = listOf(30, 40, 40, 50, 50).map { gap -> runTest(base.copy(gapMs = gap, stopAfterMs = 10_000)) }
+        audit(
+            "alur beli (lembar varian, lalu checkout yang lambat dimuat): total klik ${runs.map { it.received }}, " +
+                "klik yang mengenai Buat Pesanan ${runs.map { it.afterCheckout }}, berhenti ${runs.map { it.report.reason }.distinct()}",
+        )
+        screenshot("alur-beli")
+        for (r in runs) {
+            assertEquals(StopReason.CHECKED_OUT, r.report.reason)
+            assertEquals("Buat Pesanan", r.report.detail)
+            assertEquals(0, r.afterCheckout, "ada klik yang mengenai Buat Pesanan")
+        }
+    }
+
+    /** Kasus tersulit: tombolnya berubah seketika di halaman yang sama. */
+    @Test
+    fun e2_checkoutDiHalamanYangSama() {
+        openTestScreen(samePage = true)
+        assertNotNull(node("Tiru alur beli")).performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val extra = listOf(30, 40, 40, 50, 50).map { gap ->
             val r = runTest(base.copy(gapMs = gap, stopAfterMs = 10_000))
             assertEquals(StopReason.CHECKED_OUT, r.report.reason)

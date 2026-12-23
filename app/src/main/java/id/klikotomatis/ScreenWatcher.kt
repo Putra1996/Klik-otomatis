@@ -1,5 +1,7 @@
 package id.klikotomatis
 
+import android.graphics.PointF
+import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -11,13 +13,23 @@ import id.klikotomatis.core.ScreenGuard
 import id.klikotomatis.core.StopReason
 import java.util.concurrent.locks.LockSupport
 
-/** Kondisi layar sebelum mulai, supaya kata kunci yang memang sudah ada tidak dianggap checkout. */
-data class Baseline(val packageName: String?, val windowId: Int, val alreadyVisible: Set<String>)
+/**
+ * Kondisi layar sebelum mulai, supaya kata kunci yang memang sudah ada tidak dianggap checkout.
+ * [label] adalah teks tombol di titik klik, kalau terbaca.
+ */
+data class Baseline(val packageName: String?, val windowId: Int, val alreadyVisible: Set<String>, val label: String?)
 
-/** Memantau layar selama proses klik: kata kunci checkout, pindah aplikasi, dan layar mati. */
+/**
+ * Memantau layar selama proses klik: kata kunci checkout, pindah aplikasi, dan layar mati.
+ *
+ * Di jendela baru ketukan hanya dilanjutkan kalau tombol beli terlihat di titik klik, misalnya di lembar
+ * pilihan varian. "Tidak ada tanda checkout" saja tidak cukup: halaman checkout yang sedang dimuat juga
+ * begitu, lalu "Buat Pesanan" muncul tepat saat ketukan berikutnya mendarat.
+ */
 class ScreenWatcher(
     private val service: ClickerService,
     private val settings: ClickSettings,
+    private val point: PointF,
     private val signals: RunSignals,
     private val guard: ScreenGuard,
 ) {
@@ -35,10 +47,15 @@ class ScreenWatcher(
     private var thread: Thread? = null
 
     @Volatile
-    private var baseline = Baseline(null, -1, emptySet())
+    private var baseline = Baseline(null, NO_WINDOW, emptySet(), null)
 
     @Volatile
     var detail: String? = null
+        private set
+
+    /** Ketukan sedang ditahan karena halamannya sudah berganti dan tombol belinya tidak ada. */
+    @Volatile
+    var pausedOnNewPage = false
         private set
 
     /** Dijalankan dua kali: yang pertama menghangatkan jalur aksesibilitas di aplikasi target. */
@@ -47,8 +64,9 @@ class ScreenWatcher(
             val root = activeRoot()
             baseline = Baseline(
                 root?.packageName?.toString(),
-                root?.windowId ?: -1,
+                root?.windowId ?: NO_WINDOW,
                 if (root == null) emptySet() else settings.activeKeywords.filter { isVisible(root, it) }.toSet(),
+                root?.let { labelAt(it) },
             )
         }
         return baseline
@@ -97,7 +115,8 @@ class ScreenWatcher(
     private fun watch() {
         while (active && !tapped) LockSupport.parkNanos(20 * NANOS_PER_MS)
         val watched = CheckoutRules.watchList(settings, baseline.alreadyVisible)
-        var windowId = baseline.windowId
+        var home = baseline.windowId
+        var windowId = home
         var elsewhere = 0
 
         while (active && signals.stop == null) {
@@ -132,12 +151,17 @@ class ScreenWatcher(
                 signals.requestStop(StopReason.CHECKED_OUT)
                 return
             }
+            if (root != null && home == NO_WINDOW) {
+                home = root.windowId
+                windowId = home
+            }
             if (root != null && root.windowId != windowId) {
                 // Jendela berganti sebelum kabarnya sampai lewat event.
                 windowId = root.windowId
                 guard.windowChanged(androidClock.now())
             }
-            guard.probeEnded(clean = root != null && changes == windowChanges)
+            pausedOnNewPage = guard.strict && root != null && root.windowId != home && !hasBuyButton(root)
+            guard.probeEnded(clean = root != null && !pausedOnNewPage && changes == windowChanges)
             val took = androidClock.now() - started
             synchronized(probeTimes) { probeTimes += took }
             // Dibangunkan lebih awal oleh ketukan berikutnya atau halaman baru.
@@ -145,8 +169,57 @@ class ScreenWatcher(
         }
     }
 
+    /** Teks paling spesifik di titik klik. Cabang yang tidak memuat titik itu dilewati supaya cepat. */
+    private fun labelAt(root: AccessibilityNodeInfo): String? {
+        var best: String? = null
+        var bestArea = Long.MAX_VALUE
+        var visited = 0
+        val bounds = Rect()
+        fun visit(node: AccessibilityNodeInfo) {
+            if (++visited > MAX_NODES || !node.isVisibleToUser) return
+            node.getBoundsInScreen(bounds)
+            if (!bounds.contains(point.x.toInt(), point.y.toInt())) return
+            val area = bounds.width().toLong() * bounds.height()
+            val text = (node.text ?: node.contentDescription)?.toString()
+            if (!text.isNullOrBlank() && area <= bestArea) {
+                best = text
+                bestArea = area
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(::visit)
+        }
+        visit(root)
+        return best
+    }
+
+    private fun hasBuyButton(root: AccessibilityNodeInfo): Boolean =
+        listOfNotNull(CheckoutRules.BUY_WORD, baseline.label).any { word ->
+            root.findAccessibilityNodeInfosByText(word).orEmpty().any { node ->
+                node.isVisibleToUser &&
+                    (CheckoutRules.isBuyButton(node.text, baseline.label) ||
+                        CheckoutRules.isBuyButton(node.contentDescription, baseline.label)) &&
+                    coversPoint(node)
+            }
+        }
+
+    /** Teks tombol sering lebih kecil daripada tombolnya, jadi wadah yang bisa diklik ikut dihitung. */
+    private fun coversPoint(text: AccessibilityNodeInfo): Boolean {
+        val bounds = Rect()
+        var node: AccessibilityNodeInfo? = text
+        repeat(MAX_PARENTS) {
+            val n = node ?: return false
+            n.getBoundsInScreen(bounds)
+            if ((n === text || n.isClickable) && bounds.contains(point.x.toInt(), point.y.toInt())) return true
+            if (n.isClickable) return false
+            node = n.parent
+        }
+        return false
+    }
+
     companion object {
         private const val POLL = 40 * NANOS_PER_MS
+        private const val NO_WINDOW = -1
+        private const val MAX_NODES = 300
+        private const val MAX_PARENTS = 4
 
         fun isVisible(root: AccessibilityNodeInfo, keyword: String): Boolean =
             root.findAccessibilityNodeInfosByText(keyword).orEmpty().any {

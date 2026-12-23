@@ -28,9 +28,12 @@ data class RunReport(
     val probeMs: Double? = null,
     /** Jam server yang dikunci untuk run ini. */
     val time: ServerTime? = null,
+    /** Saat berakhir, ketukan sedang ditahan karena halaman sudah berganti tanpa tombol beli. */
+    val pausedOnNewPage: Boolean = false,
 ) {
     fun reasonText(): String = when (reason) {
-        StopReason.DURATION -> "batas durasi"
+        StopReason.DURATION ->
+            if (pausedOnNewPage) "batas durasi. Klik ditahan karena halaman berganti dan tombol beli tidak ada di titik klik" else "batas durasi"
         StopReason.CLICK_LIMIT -> "jumlah klik tercapai"
         StopReason.CHECKED_OUT -> "checkout terdeteksi (\"$detail\")"
         StopReason.LEFT_APP -> "pindah ke aplikasi lain ($detail)"

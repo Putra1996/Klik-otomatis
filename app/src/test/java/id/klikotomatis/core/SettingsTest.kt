@@ -12,6 +12,19 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SettingsTest {
+    @Test
+    fun `tombol beli di halaman baru dikenali`() {
+        for (ok in listOf("Beli Sekarang", "beli  sekarang", "Beli", "Beli Dengan Voucher Rp99.000")) {
+            assertTrue(CheckoutRules.isBuyButton(ok, null), ok)
+        }
+        for (no in listOf(null, "", "Buat Pesanan", "Checkout", "Pembelian", "Belikan", "Beli 2 gratis 1 untuk semua produk di toko ini")) {
+            assertFalse(CheckoutRules.isBuyButton(no, "Beli Sekarang"), "$no")
+        }
+        // Teks yang ada di titik klik sebelum mulai juga boleh, apa pun bunyinya.
+        assertTrue(CheckoutRules.isBuyButton("Klaim  Voucher", "klaim voucher"))
+        assertFalse(CheckoutRules.isBuyButton("Klaim Voucher", null))
+    }
+
     private val originalZone = TimeZone.getDefault()
     private val at = LocalDateTime.of(2026, 9, 30, 11, 59, 59, 858_000_000)
 

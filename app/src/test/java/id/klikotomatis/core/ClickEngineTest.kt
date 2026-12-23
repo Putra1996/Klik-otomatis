@@ -150,6 +150,8 @@ class ClickEngineTest {
         w.probing(probeMs = 8)
         val at = w.now + ms(3_000 + 205)
         w.events[at] = { w.guard.windowChanged(at) }
+        w.events[at + ms(210)] = { w.guard.probeStarted(at + ms(210)) }
+        w.events[at + ms(218)] = { w.guard.probeEnded(clean = true) }
         val r = w.run(gap = 40, duration = 2_000)
         assertTrue(w.taps.none { it > at && it < at + ms(200) })
         assertTrue(w.taps.any { it >= at + ms(200) })
@@ -164,6 +166,20 @@ class ClickEngineTest {
         w.events[at] = { w.guard.windowChanged(at) }
         assertEquals(StopReason.DURATION, w.run(gap = 40, duration = 3_000).reason)
         assertTrue(w.taps.isNotEmpty() && w.taps.none { it > at })
+    }
+
+    /** Terjadi di Android 16: halaman terbaca "bersih" saat masih kosong, lalu diketuk setelah isinya muncul. */
+    @Test
+    fun `hasil bersih dari halaman yang masih kosong tidak berlaku lagi`() {
+        val w = World()
+        w.probing(probeMs = 8)
+        val at = w.now + ms(3_000 + 205)
+        w.events[at] = { w.guard.windowChanged(at) }
+        // Satu pemeriksaan sempat berjalan saat halaman baru masih kosong, sesudah itu tidak ada lagi.
+        w.events[at + ms(50)] = { w.guard.probeStarted(at + ms(50)) }
+        w.events[at + ms(58)] = { w.guard.probeEnded(clean = true) }
+        assertEquals(StopReason.DURATION, w.run(gap = 40, duration = 3_000).reason)
+        assertTrue(w.taps.none { it > at }, "${w.taps.count { it > at }} ketukan di halaman baru")
     }
 
     @Test

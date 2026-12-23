@@ -166,7 +166,7 @@ class RunController(private val service: ClickerService) {
         // Dalam mode "sampai pesanan dibuat" ketukan memang boleh menembus halaman checkout.
         val strict = settings.stopOnCheckout && settings.checkoutStage == CheckoutStage.PAGE_OPENED
         val guard = ScreenGuard(strict, settings.gapMs * NANOS_PER_MS)
-        val watcher = ScreenWatcher(service, settings, signals, guard)
+        val watcher = ScreenWatcher(service, settings, point, signals, guard)
         val baseline = watcher.captureBaseline()
         if (baseline.alreadyVisible.isNotEmpty()) {
             note = "\"${baseline.alreadyVisible.first()}\" sudah ada di layar, jadi diabaikan."
@@ -202,6 +202,7 @@ class RunController(private val service: ClickerService) {
             cancelled = result.cancelled,
             reason = result.reason,
             detail = watcher.detail,
+            pausedOnNewPage = watcher.pausedOnNewPage,
             firstClickErrorMs = if (immediate) null else result.firstDispatchNanos?.let { (it - fireAt) / 1e6 },
             averageGapMs = result.averageGapNanos?.let { it / 1e6 },
             latencyMs = latency / 1e6,

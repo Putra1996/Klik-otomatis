@@ -10,6 +10,7 @@ object CheckoutRules {
         "Pembayaran Berhasil",
         "Masukkan PIN",
     )
+    const val BUY_WORD = "Beli"
     private const val MAX_EXTRA_CHARS = 24
     private val spaces = Regex("\\s+")
 
@@ -29,6 +30,19 @@ object CheckoutRules {
         }
     }
 
+    /**
+     * Apakah teks ini tombol beli yang boleh terus diketuk di halaman baru, misalnya "Beli Sekarang" di
+     * lembar pilihan varian. [original] adalah teks di titik klik sebelum mulai.
+     */
+    fun isBuyButton(nodeText: CharSequence?, original: String?): Boolean {
+        val text = clean(nodeText) ?: return false
+        if (original != null && text.equals(clean(original), ignoreCase = true)) return true
+        return text.length <= BUY_WORD.length + MAX_EXTRA_CHARS &&
+            (text.equals(BUY_WORD, ignoreCase = true) || text.startsWith("$BUY_WORD ", ignoreCase = true))
+    }
+
+    private fun clean(text: CharSequence?): String? = text?.toString()?.replace(spaces, " ")?.trim()
+
     fun parseKeywords(text: String): List<String> =
         text.split(',', '\n').map { it.trim() }.filter { it.length >= 3 }.distinctBy { it.lowercase() }
 
@@ -37,7 +51,7 @@ object CheckoutRules {
      * syarat promo) yang kebetulan memuat kata itu tidak.
      */
     fun matches(nodeText: CharSequence?, keyword: String): Boolean {
-        val text = nodeText?.toString()?.replace(spaces, " ")?.trim() ?: return false
+        val text = clean(nodeText) ?: return false
         return text.length <= keyword.length + MAX_EXTRA_CHARS && text.contains(keyword, ignoreCase = true)
     }
 }
