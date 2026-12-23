@@ -1,0 +1,24 @@
+name: Android
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Periksa header waktu Shopee
+        run: |
+          for m in "-I" "-sS -o /dev/null -D -"; do
+            for u in https://shopee.co.id/ https://shopee.co.id/robots.txt https://mall.shopee.co.id/ https://shopee.co.id/api/v4/pages/get_homepage_category_list https://cf.shopee.co.id/; do
+              out=$(curl -sS $m -m 10 "$u" 2>&1 | tr -d '\r' | grep -iE '^(HTTP|date|age|server|via|x-cache|connection|cache-control|curl)' | tr '\n' '|')
+              echo "::notice title=probe::$m $u => $out"
+            done
+          done
+      - name: Info runner
+        run: |
+          echo "::notice title=env::kvm=$(ls -l /dev/kvm 2>&1) java=$(java -version 2>&1 | head -1) gradle=$(gradle --version 2>/dev/null | grep ^Gradle) platforms=$(ls $ANDROID_HOME/platforms | tr '\n' ' ') bt=$(ls $ANDROID_HOME/build-tools | tr '\n' ' ')"
