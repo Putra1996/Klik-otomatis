@@ -257,7 +257,11 @@ class AuditTest {
         assertTrue(extra.max() <= 3, "terlalu banyak klik setelah checkout: $extra")
     }
 
-    /** Titik klik sama-sama berisi tombol di halaman lama dan baru, seperti Beli Sekarang dan Buat Pesanan. */
+    /**
+     * Titik klik sama-sama berisi tombol di halaman lama dan baru, seperti Beli Sekarang dan Buat Pesanan.
+     * "Airplane mode" sengaja tidak dipakai: sejak Android 14 tombol sensitif itu disembunyikan dari layanan
+     * aksesibilitas biasa.
+     */
     @Test
     fun f_halamanBaruDiAplikasiLain() {
         inst.targetContext.startActivity(
@@ -266,14 +270,14 @@ class AuditTest {
         waitFor("menu Setelan") { node("Network & internet") }
         Thread.sleep(4000) // daftar masih bergeser saat saran Setelan dimuat
         val at = Rect().also { waitFor("menu Setelan") { node("Network & internet") }.getBoundsInScreen(it) }
-        val settings = base.copy(stopAfterMs = 10_000, pageKeywords = listOf("Airplane mode"))
+        val settings = base.copy(stopAfterMs = 10_000, pageKeywords = HOTSPOT)
         val finished = startNow(settings, PointF(at.exactCenterX(), at.exactCenterY()))
         val r = waitFor("berhenti di halaman baru", 40_000) { finished() }
-        if (r.reason != StopReason.CHECKED_OUT) logWhatServiceSees("setelah berhenti", "Airplane mode")
+        if (r.reason != StopReason.CHECKED_OUT) logWhatServiceSees("setelah berhenti", HOTSPOT.first())
         audit("aplikasi Setelan: halaman baru terdeteksi (${r.detail}) setelah ${r.clicks} klik, ${r.reason}, periksa layar %.1f ms".format(r.probeMs))
         screenshot("aplikasi-lain")
         assertEquals(StopReason.CHECKED_OUT, r.reason)
-        assertNotNull(node("Airplane mode"), "ketukan tidak boleh menembus halaman yang terdeteksi")
+        assertTrue(HOTSPOT.any { node(it) != null }, "ketukan tidak boleh menembus halaman yang terdeteksi")
     }
 
     @Test
@@ -323,5 +327,10 @@ class AuditTest {
         if (match(view)) return view
         if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i), match)?.let { return it }
         return null
+    }
+
+    private companion object {
+        /** Namanya berbeda antarversi Android. */
+        val HOTSPOT = listOf("Hotspot & tethering", "Portable hotspot")
     }
 }
