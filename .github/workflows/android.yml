@@ -33,6 +33,7 @@ jobs:
         run: |
           esc() { sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
           echo "::notice title=angka uji logika::$(grep -h 'AUDIT' build.log | esc)"
+          echo "::notice title=sha256 APK::$(sha256sum app/build/outputs/apk/release/app-release.apk)"
           grep -qE 'BUILD SUCCESSFUL' build.log || echo "::error title=build::$(grep -E '^e: |^w: |error:|FAILED|went wrong|Error|AssertionError|What|>' build.log | head -60 | head -c 6000 | esc)"
           if [ -f app/build/reports/lint-results-release.txt ]; then
             echo "::notice title=lint::$(tail -c 5000 app/build/reports/lint-results-release.txt | esc)"

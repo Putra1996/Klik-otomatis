@@ -2,6 +2,7 @@ package id.klikotomatis
 
 import android.app.NotificationManager
 import android.app.UiAutomation
+import android.content.Context
 import android.content.Intent
 import android.graphics.PointF
 import android.graphics.Rect
@@ -25,7 +26,7 @@ import id.klikotomatis.core.Schedule
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
 import id.klikotomatis.core.TimeSource
-import java.time.LocalDateTime
+import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.test.assertEquals
@@ -403,8 +404,14 @@ class AuditTest {
         Watchdog.armed(inst.targetContext, "uji alarm")
         waitFor("alarm pengawas", 90_000, everyMs = 500) { notifications.activeNotifications.firstOrNull() }
         audit("alarm pengawas tanpa layanan: memberi tahu setelah ${(SystemClock.elapsedRealtime() - started) / 1000} dtk")
+        val record = shell("dumpsys notification --noredact").lines()
+            .filter { "pkg=${inst.targetContext.packageName}" in it || "jadwal-terputus" in it && "mImportance" in it }
+        audit("catatan sistem: ${record.take(3).joinToString(" | ") { it.trim().take(200) }}")
+        screenshot("terputus-popup")
+        Thread.sleep(1_500)
         shell("cmd statusbar expand-notifications")
-        screenshot("terputus")
+        Thread.sleep(3_000)
+        screenshot("terputus-laci")
         shell("cmd statusbar collapse")
         notifications.cancelAll()
     }
@@ -412,7 +419,10 @@ class AuditTest {
     @Test
     fun i_tampilan() {
         RunHistory(inst.targetContext).clear()
-        SettingsStore(inst.targetContext).save(ClickSettings(Schedule.next(LocalDateTime.now(Schedule.WIB), base.startAt.toLocalTime())))
+        inst.targetContext.getSharedPreferences("setelan", Context.MODE_PRIVATE).edit().clear().commit()
+        val fresh = SettingsStore(inst.targetContext).load()
+        assertEquals(LocalTime.NOON, fresh.startAt.toLocalTime())
+        assertTrue(fresh.autoLead && fresh.openerMs == null && fresh.stopOnCheckout && fresh.checkoutStage == CheckoutStage.PAGE_OPENED)
         val main = inst.startActivitySync(
             Intent(inst.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),

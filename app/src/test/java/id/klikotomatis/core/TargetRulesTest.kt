@@ -75,6 +75,7 @@ class TargetRulesTest {
 
     @Test
     fun `angka rupiah`() {
+        assertEquals(listOf("Rp999", "Rp99.000", "Rp1.250.000"), listOf(999L, 99_000L, 1_250_000L).map(PriceRules::format))
         assertEquals(listOf(99_000L), PriceRules.amounts("Rp99.000"))
         assertEquals(listOf(1_234_567L), PriceRules.amounts("Rp 1.234.567"))
         assertEquals(listOf(99_000L), PriceRules.amounts("99.000"))

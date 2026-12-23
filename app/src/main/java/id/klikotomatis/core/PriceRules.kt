@@ -48,7 +48,8 @@ object PriceRules {
         amount.top >= label.bottom - label.height / 4 && amount.top - label.bottom <= label.height * 2 &&
             amount.left < label.right && amount.right > label.left
 
-    fun format(rupiah: Long): String = "Rp" + "%,d".format(java.util.Locale.ROOT, rupiah).replace(',', '.')
+    /** Ditulis sendiri: di Android 10 `"%,d"` dengan Locale.ROOT tidak memberi pemisah ribuan. */
+    fun format(rupiah: Long): String = "Rp" + rupiah.toString().reversed().chunked(3).joinToString(".").reversed()
 
     private const val MAX_LABEL = 60
 }

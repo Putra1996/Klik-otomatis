@@ -1,5 +1,6 @@
 package id.klikotomatis
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.SystemClock
 
@@ -18,6 +21,7 @@ import android.os.SystemClock
  * diperiksa dari tiga arah: saat layanan dimatikan, saat layanan hidup lagi, dan lewat alarm sistem tiap
  * 30 detik yang tetap berbunyi walau prosesnya sudah tidak ada.
  */
+@SuppressLint("ApplySharedPref") // harus sudah tertulis kalau prosesnya mati sesaat lagi
 object Watchdog {
     private const val EVERY_MS = 30_000L
     private const val CHANNEL = "jadwal-terputus"
@@ -54,6 +58,11 @@ object Watchdog {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "Jadwal terputus", NotificationManager.IMPORTANCE_HIGH).apply {
+                // Lewat jalur alarm, supaya tetap terdengar di mode senyap.
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build(),
+                )
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 400)
             },
@@ -65,7 +74,7 @@ object Watchdog {
         manager.notify(
             NOTIFICATION,
             Notification.Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_alert)
                 .setContentTitle("Jadwal klik terputus")
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
