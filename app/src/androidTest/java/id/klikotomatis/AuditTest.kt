@@ -118,10 +118,19 @@ class AuditTest {
                 Log.i("LIHAT", "  '${it.text}' terlihat=${it.isVisibleToUser} $b")
             }
         }
-        describe("akar biasa", service.rootInActiveWindow)
-        if (android.os.Build.VERSION.SDK_INT >= 33) describe("akar ringan", service.getRootInActiveWindow(0))
-        shell("dumpsys accessibility").lines()
-            .filter { "indow" in it }.forEach { Log.i("LIHAT", it.trim().take(600)) }
+        fun tree(node: AccessibilityNodeInfo, depth: Int) {
+            val b = Rect().also(node::getBoundsInScreen)
+            val text = node.text?.map { if (it.code in 32..126) it.toString() else "\\u%04x".format(it.code) }?.joinToString("")
+            Log.i("LIHAT", " ".repeat(depth) + "${node.className?.toString()?.substringAfterLast('.')} '$text' ${node.isVisibleToUser} ${b.toShortString()}")
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i)
+                if (child == null) Log.i("LIHAT", " ".repeat(depth + 1) + "anak $i tidak diberikan") else tree(child, depth + 1)
+            }
+        }
+        val root = service.rootInActiveWindow
+        describe("akar", root)
+        describe("kata pertama", root?.findAccessibilityNodeInfosByText(keyword.substringBefore(' '))?.firstOrNull())
+        root?.let { tree(it, 0) }
     }
 
     private fun openTestScreen(samePage: Boolean = false) {
@@ -259,9 +268,6 @@ class AuditTest {
         val at = Rect().also { waitFor("menu Setelan") { node("Network & internet") }.getBoundsInScreen(it) }
         val settings = base.copy(stopAfterMs = 10_000, pageKeywords = listOf("Airplane mode"))
         val finished = startNow(settings, PointF(at.exactCenterX(), at.exactCenterY()))
-        val slow = SystemClock.elapsedRealtime() + 7_000
-        while (finished() == null && SystemClock.elapsedRealtime() < slow) Thread.sleep(50)
-        if (finished() == null) logWhatServiceSees("saat klik berjalan", "Airplane mode")
         val r = waitFor("berhenti di halaman baru", 40_000) { finished() }
         if (r.reason != StopReason.CHECKED_OUT) logWhatServiceSees("setelah berhenti", "Airplane mode")
         audit("aplikasi Setelan: halaman baru terdeteksi (${r.detail}) setelah ${r.clicks} klik, ${r.reason}, periksa layar %.1f ms".format(r.probeMs))
