@@ -52,8 +52,6 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    permissions:
-      contents: write # SEMENTARA: untuk mengekspor tangkapan layar
     strategy:
       fail-fast: false
       matrix:
@@ -83,12 +81,3 @@ jobs:
         with:
           name: audit-api-${{ matrix.api }}
           path: audit/
-      - name: Ekspor sementara
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp apk/KlikOtomatis-apk/app-release.apk audit/
-          tar czf a.tgz audit
-          base64 -w0 a.tgz | jq -Rs '{encoding:"base64",content:.}' > b.json
-          echo "::notice title=blob ${{ matrix.api }}::$(gh api repos/${{ github.repository }}/git/blobs --input b.json --jq .sha)"

@@ -51,13 +51,22 @@ Mode **Pesanan dibuat** terus mengetuk sampai pesanan jadi, termasuk menekan "Bu
 
 Setiap perubahan diuji otomatis dengan APK rilis di emulator Android 10, 14, dan 16. Rentang di bawah berasal dari ketiganya.
 
-@@HASIL@@
+| | Hasil |
+|---|---|
+| Klik pertama diterima dibanding jadwal (27 jadwal) | median 0,7–2,0 ms, terburuk 8,3 ms |
+| Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,0–37,7 / 40,1–48,6 / 49,9–50,0 ms |
+| Klik terkirim yang hilang | 0 dari 671 |
+| Batas 15 klik | tepat 15 |
+| Alur beli tiruan (15 percobaan) | selalu berhenti di checkout, 0 klik mengenai "Buat Pesanan" |
+| Tombol berubah di halaman yang sama (15 percobaan) | 0 klik tambahan; di putaran sebelumnya paling banyak 1 |
+| Tombol volume, pindah aplikasi, halaman baru di aplikasi lain | berhenti |
 
 Ulangi dengan membuka catatan proses di tab Actions.
 
 ## Batasannya
 
 - Audit berjalan di emulator dengan aplikasi tiruan. Belum diuji di HP fisik atau di aplikasi Shopee yang sebenarnya.
+- Server Shopee hanya mengirim jam dalam detik bulat. Dari situ jamnya bisa dipastikan sampai kira-kira ±0,1 detik; ketelitian beberapa milidetik datang dari NTP, dengan anggapan server Shopee juga mengikuti jam standar.
 - Presisi berlaku sampai klik diterima aplikasi. Setelah itu ada jaringan, antrean server, dan stok, jadi tidak ada jaminan dapat barang.
 - Kalau tombol berubah menjadi "Buat Pesanan" di halaman yang sama, satu ketukan yang sudah terkirim masih bisa mengenainya.
 - Sejak Android 14 aplikasi bisa menyembunyikan tombol sensitif dari layanan aksesibilitas. Kalau Shopee melakukannya, checkout tidak terdeteksi: klik tetap ditahan di halaman baru, tapi baru berakhir di batas durasi.
