@@ -109,6 +109,21 @@ class AuditTest {
         service.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)
             ?.firstOrNull { it.isVisibleToUser && (!exact || it.text?.toString() == text) }
 
+    /** Bahan diagnosis kalau layar menampilkan teks yang tidak ditemukan pemantau. */
+    private fun logWhatServiceSees(moment: String, keyword: String) {
+        fun describe(name: String, root: AccessibilityNodeInfo?) {
+            Log.i("LIHAT", "$moment, $name: jendela=${root?.windowId} ${root?.packageName} ${root?.className} anak=${root?.childCount}")
+            root?.findAccessibilityNodeInfosByText(keyword).orEmpty().forEach {
+                val b = Rect().also(it::getBoundsInScreen)
+                Log.i("LIHAT", "  '${it.text}' terlihat=${it.isVisibleToUser} $b")
+            }
+        }
+        describe("akar biasa", service.rootInActiveWindow)
+        if (android.os.Build.VERSION.SDK_INT >= 33) describe("akar ringan", service.getRootInActiveWindow(0))
+        shell("dumpsys accessibility").lines()
+            .filter { "indow" in it }.forEach { Log.i("LIHAT", it.trim().take(600)) }
+    }
+
     private fun openTestScreen(samePage: Boolean = false) {
         inst.targetContext.startActivity(
             Intent(inst.targetContext, PrecisionTestActivity::class.java)
@@ -244,7 +259,11 @@ class AuditTest {
         val at = Rect().also { waitFor("menu Setelan") { node("Network & internet") }.getBoundsInScreen(it) }
         val settings = base.copy(stopAfterMs = 10_000, pageKeywords = listOf("Airplane mode"))
         val finished = startNow(settings, PointF(at.exactCenterX(), at.exactCenterY()))
+        val slow = SystemClock.elapsedRealtime() + 7_000
+        while (finished() == null && SystemClock.elapsedRealtime() < slow) Thread.sleep(50)
+        if (finished() == null) logWhatServiceSees("saat klik berjalan", "Airplane mode")
         val r = waitFor("berhenti di halaman baru", 40_000) { finished() }
+        if (r.reason != StopReason.CHECKED_OUT) logWhatServiceSees("setelah berhenti", "Airplane mode")
         audit("aplikasi Setelan: halaman baru terdeteksi (${r.detail}) setelah ${r.clicks} klik, ${r.reason}, periksa layar %.1f ms".format(r.probeMs))
         screenshot("aplikasi-lain")
         assertEquals(StopReason.CHECKED_OUT, r.reason)
