@@ -88,6 +88,7 @@ class ClickEngine(
 
         var openerSent = false
         if (plan.openerAtNanos != null) {
+            guard.quietFrom = plan.fireAtNanos - QUIET_BEFORE
             waiter.waitUntil(plan.openerAtNanos, FIRST_TAP_SPIN) { signals.stop == null }
             if (signals.stop == null && guard.mayTap(clock.now())) {
                 openerSent = tapper.tap() != TapResult.REJECTED
@@ -145,6 +146,7 @@ class ClickEngine(
          * dibangunkan lebih dari 100 ms saat sistem sibuk, dan inti CPU perlu waktu untuk naik frekuensi.
          */
         private const val FIRST_TAP_SPIN = 400 * NANOS_PER_MS
+        private const val QUIET_BEFORE = 100 * NANOS_PER_MS
         private const val MAX_SLIP = 3 * NANOS_PER_MS
         private const val MAX_STREAK = 5
     }

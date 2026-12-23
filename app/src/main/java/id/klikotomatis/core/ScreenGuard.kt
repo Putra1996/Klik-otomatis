@@ -26,6 +26,9 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     @Volatile private var pageChanged = false
     @Volatile private var blocked = false
 
+    /** Sejak saat ini pemeriksa layar sebaiknya diam sampai klik pertama terkirim. */
+    @Volatile var quietFrom = Long.MAX_VALUE - QUIET_MAX
+
     /** Dipanggil setelah tiap ketukan, untuk membangunkan pemeriksa layar. */
     @Volatile var onTapDone: () -> Unit = {}
 
@@ -65,11 +68,23 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
         holdUntil = until
     }
 
+    /**
+     * Halaman baru sudah muncul sebagai jawaban atas ketukan terakhir, dan sesudah itu terbukti layak
+     * diketuk. Tanpa ketukan lagi isinya tidak akan berganti, jadi satu ketukan boleh dikirim tanpa menunggu
+     * pemeriksaan yang sedang berjalan. Penting setelah ketukan pembuka: klik berikutnya harus tepat di jamnya.
+     */
+    private val answered: Boolean
+        get() = strict && pageChanged && !blocked && lastTapEnd != NEVER && holdUntil > lastTapEnd && cleanProbeStart >= holdUntil
+
+    /** Jangan membebani aplikasi target dengan pemeriksaan yang tidak diperlukan tepat di waktu mulai. */
+    fun quietAt(now: Long): Boolean = answered && now in quietFrom until quietFrom + QUIET_MAX
+
     fun mayTap(now: Long): Boolean = refusal(now) == null
 
     fun refusal(now: Long): Refusal? {
         if (blocked) return Refusal.NO_TARGET
         if (now < holdUntil) return Refusal.PAGE_SETTLING
+        if (answered) return null
         // Aplikasi target tidak menjawab = layarnya macet. Ketukan sekarang hanya menumpuk di antrean
         // lalu mendarat sekaligus di halaman berikutnya.
         val since = probeSince
@@ -91,5 +106,6 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
         const val FRESH = 150 * NANOS_PER_MS
         const val STALL = 120 * NANOS_PER_MS
         const val STALL_MAX = 2_000 * NANOS_PER_MS
+        const val QUIET_MAX = 500 * NANOS_PER_MS
     }
 }

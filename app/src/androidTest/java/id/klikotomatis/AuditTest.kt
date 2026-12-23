@@ -26,6 +26,7 @@ import id.klikotomatis.core.Schedule
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
 import id.klikotomatis.core.TimeSource
+import id.klikotomatis.core.percentile
 import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -384,8 +385,9 @@ class AuditTest {
             assertTrue(r.report.openerSent)
             assertEquals(StopReason.CHECKED_OUT, r.report.reason)
             assertEquals(0, r.onOrder)
-            assertTrue(abs(r.first!!) < 30, "klik pertama meleset ${r.first} ms")
         }
+        val median = runs.map { abs(it.first!!) }.percentile(50.0)
+        assertTrue(median < 15, "median klik pertama meleset $median ms")
     }
 
     /** Layanan dimatikan saat jadwal terpasang, lalu alarm sistem yang memeriksanya tanpa layanan. */

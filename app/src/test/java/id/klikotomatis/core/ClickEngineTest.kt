@@ -236,6 +236,39 @@ class ClickEngineTest {
     }
 
     @Test
+    fun `lembar varian yang sudah diperiksa diketuk tepat waktu walau ada pemeriksaan berjalan`() {
+        val g = ScreenGuard(strict = true, gapNanos = ms(40)).apply { quietFrom = ms(900) }
+        g.tapDone(ms(200)) // ketukan pembuka
+        g.probeStarted(ms(210))
+        g.probeEnded(clean = true) // masih halaman produk
+        g.windowChanged(ms(300))
+        assertEquals(Refusal.NOT_CHECKED_YET, g.refusal(ms(600)), "lembar varian belum diperiksa")
+        assertFalse(g.quietAt(ms(950)))
+        g.probeStarted(ms(510))
+        g.probeEnded(clean = true)
+        assertTrue(g.quietAt(ms(950)))
+        g.probeStarted(ms(820)) // tidak pernah selesai
+        assertTrue(g.mayTap(ms(1000)))
+        g.tapDone(ms(1010))
+        assertFalse(g.mayTap(ms(1060)), "hanya satu ketukan per pemeriksaan")
+    }
+
+    @Test
+    fun `halaman baru menjelang waktu mulai tetap ditahan`() {
+        val g = ScreenGuard(strict = true, gapNanos = ms(40))
+        g.tapDone(ms(200))
+        g.windowChanged(ms(300))
+        g.probeStarted(ms(510))
+        g.probeEnded(clean = true)
+        g.windowChanged(ms(990)) // misalnya checkout yang baru terbuka
+        assertEquals(Refusal.PAGE_SETTLING, g.refusal(ms(1000)))
+        assertEquals(Refusal.NOT_CHECKED_YET, g.refusal(ms(1200)))
+        g.probeStarted(ms(1200))
+        g.probeEnded(clean = false, blocked = true)
+        assertEquals(Refusal.NO_TARGET, g.refusal(ms(1210)))
+    }
+
+    @Test
     fun `penahanan tidak melewati batas durasi`() {
         val w = World()
         w.guard.hold(Long.MAX_VALUE)

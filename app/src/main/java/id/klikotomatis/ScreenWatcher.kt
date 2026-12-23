@@ -172,6 +172,10 @@ class ScreenWatcher(
                 return
             }
             val started = androidClock.now()
+            if (guard.quietAt(started)) {
+                LockSupport.parkNanos(20 * NANOS_PER_MS) // ketukan atau halaman baru membangunkannya lebih awal
+                continue
+            }
             val changes = windowChanges
             guard.probeStarted(started)
             // Selalu diambil ulang: referensi lama tetap menjawab "bersih" walau halamannya sudah tertutup.
