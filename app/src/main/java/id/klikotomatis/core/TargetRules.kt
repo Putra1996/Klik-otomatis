@@ -23,11 +23,20 @@ data class ScreenText(
 }
 
 /** Alasan ketukan ditahan. */
-enum class Hold { SALE_NOT_STARTED, NO_BUY_BUTTON, PRICE_UNKNOWN, PRICE_TOO_HIGH }
+enum class Hold { SALE_NOT_STARTED, NO_BUY_BUTTON, MANY_BUY_BUTTONS, PRICE_UNKNOWN, PRICE_TOO_HIGH }
 
 sealed interface Pick {
     data class Tap(val spot: Spot) : Pick
     data class Wait(val why: Hold) : Pick
+
+    /** Ada beberapa tombol beli baru, semuanya masuk akal. */
+    data class Unsure(val options: List<ScreenText>) : Pick {
+        fun nearest(last: Spot): ScreenText = options.minBy {
+            val dx = it.center.x - last.x
+            val dy = it.center.y - last.y
+            dx * dx + dy * dy
+        }
+    }
 }
 
 /**
@@ -67,6 +76,7 @@ class TargetPicker(
             sameWindow && !expectsButton -> Pick.Tap(original)
             sameWindow && reminder -> Pick.Wait(Hold.SALE_NOT_STARTED)
             !sameWindow && moved.size == 1 -> Pick.Tap(moved.single().center)
+            moved.size > 1 -> Pick.Unsure(moved)
             else -> Pick.Wait(Hold.NO_BUY_BUTTON)
         }
     }

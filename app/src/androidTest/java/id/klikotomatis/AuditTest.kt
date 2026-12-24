@@ -51,7 +51,9 @@ class AuditTest {
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val automation: UiAutomation =
         inst.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-    private val base = ClickSettings(startAt = Schedule.parse("30-09-2026 || 11:59:59.858"), stopAfterMs = 3_000)
+    private val base = ClickSettings(
+        startAt = Schedule.parse("30-09-2026 || 11:59:59.858"), stopAfterMs = 3_000, priceGuard = false, hasVariants = false,
+    )
     private lateinit var service: ClickerService
 
     private fun audit(text: String) = Log.i("AUDIT", text)
@@ -143,11 +145,12 @@ class AuditTest {
         root?.let { tree(it, 0) }
     }
 
-    private fun openTestScreen(scene: Scene? = null, sheetAfter: Int = 10) {
+    private fun openTestScreen(scene: Scene? = null, sheetAfter: Int = 10, runs: Int = SERIES) {
         inst.targetContext.startActivity(
             Intent(inst.targetContext, PrecisionTestActivity::class.java)
                 .putExtra(PrecisionTestActivity.EXTRA_SCENE, scene?.name)
                 .putExtra(PrecisionTestActivity.EXTRA_SHEET_AFTER, sheetAfter)
+                .putExtra(PrecisionTestActivity.EXTRA_RUNS, runs)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         try {
@@ -172,7 +175,10 @@ class AuditTest {
         val first = number("diterima ([+-][\\d,]+) ms dari jadwal")
         val received = number("(\\d+) klik diterima dari")?.toInt()
         val gap = number("Jeda rata-rata ([\\d,]+) ms")
-        val gapP95 = number("95% di bawah ([\\d,]+) ms")
+        val gapP95 = number("p95 ([\\d,]+) ms")
+        val gapP99 = number("p99 ([\\d,]+) ms")
+        val gapMax = number("terburuk ([\\d,]+) ms")
+        val onWrong = number("(\\d+) klik di tombol yang salah")?.toInt()
         val onOrder = number("(\\d+) klik mengenai Buat Pesanan")?.toInt()
         val onReminder = number("(\\d+) klik mengenai Ingatkan Saya")?.toInt()
     }
@@ -214,10 +220,10 @@ class AuditTest {
     fun c_klikPertamaDanJeda() {
         openTestScreen()
         for (gap in listOf(30, 40, 50)) {
-            val r = runTest(base.copy(gapMs = gap))
+            val r = runTest(base.copy(gapMs = gap, stopAfterMs = 10_000))
             audit(
-                "jeda $gap ms selama 3 dtk: klik pertama %+.1f ms (kirim %+.1f), diterima ${r.received}/${r.report.clicks}, rata-rata %.1f ms, p95 %.1f ms, latensi %.1f ms, periksa layar %.1f ms, ${r.report.reason}"
-                    .format(r.first, r.report.firstClickErrorMs, r.gap, r.gapP95, r.report.latencyMs, r.report.probeMs),
+                "jeda $gap ms selama 10 dtk: klik pertama %+.1f ms (kirim %+.1f), diterima ${r.received}/${r.report.clicks}, rata-rata %.1f ms, p95 %.1f, p99 %.1f, terburuk %.1f ms, latensi %.1f ms, periksa layar %.1f ms, ${r.report.reason}"
+                    .format(r.first, r.report.firstClickErrorMs, r.gap, r.gapP95, r.gapP99, r.gapMax, r.report.latencyMs, r.report.probeMs),
             )
             assertEquals(StopReason.DURATION, r.report.reason)
             assertTrue(abs(r.received!! - r.report.clicks) <= 1, "klik hilang: ${r.received} dari ${r.report.clicks}")
@@ -231,8 +237,8 @@ class AuditTest {
         SettingsStore(inst.targetContext).save(base)
         waitFor("tombol uji 20 kali") { node("Uji 20 kali", exact = true) }.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         // Jarang diperiksa, supaya pembacaan layar tidak ikut mengganggu pengukuran.
-        val text = waitFor("hasil 20 jadwal", 400_000, everyMs = 2_000) { node("Hasil 20 jadwal")?.text?.toString() }
-        audit("uji 20 kali: ${text.replace('\n', ' ')}")
+        val text = waitFor("hasil $SERIES jadwal", SERIES * 20_000L, everyMs = 2_000) { node("Hasil $SERIES jadwal")?.text?.toString() }
+        audit("uji $SERIES kali: ${text.replace('\n', ' ')}")
         screenshot("uji")
         val median = Regex("meleset: median ([\\d,]+) ms").find(text)!!.groupValues[1].replace(',', '.').toDouble()
         val lost = Regex("Klik hilang: (-?\\d+) dari").find(text)!!.groupValues[1].toInt()
@@ -340,7 +346,7 @@ class AuditTest {
     fun e4_hargaMaksimum() {
         openTestScreen(Scene.MOVED)
         val flow = base.copy(stopAfterMs = 10_000)
-        val stopped = runTest(flow.copy(maxPrice = 50_000))
+        val stopped = runTest(flow.copy(maxPrice = 50_000, priceGuard = true))
         audit("berhenti di checkout, batas Rp50.000: ${stopped.report.shortText().replace('\n', ' ')}")
         assertEquals(StopReason.CHECKED_OUT, stopped.report.reason)
         assertEquals(99_000L, stopped.report.total)
@@ -348,7 +354,7 @@ class AuditTest {
         assertEquals(0, stopped.onOrder)
         screenshot("harga")
 
-        val buy = flow.copy(checkoutStage = CheckoutStage.ORDER_PLACED)
+        val buy = flow.copy(checkoutStage = CheckoutStage.ORDER_PLACED, priceGuard = true)
         val refused = List(3) { runTest(buy.copy(maxPrice = 98_999)) }
         audit("sampai pesanan dibuat, batas Rp98.999: ${refused.map { it.report.reason }}, klik di Buat Pesanan ${refused.map { it.onOrder }}")
         val ordered = List(3) { runTest(buy.copy(maxPrice = 99_000)) }
@@ -382,7 +388,7 @@ class AuditTest {
     @Test
     fun e6_ketukanPembuka() {
         openTestScreen(Scene.MOVED, sheetAfter = 1)
-        val runs = List(5) { runTest(base.copy(stopAfterMs = 10_000, openerMs = ClickSettings.DEFAULT_OPENER_MS)) }
+        val runs = List(5) { runTest(base.copy(stopAfterMs = 10_000, hasVariants = true)) }
         audit("ketukan pembuka 800 ms lebih awal: klik pertama di lembar varian ${runs.joinToString { "%+.1f".format(it.first) }} ms, " +
             "dikirim ${runs.joinToString { "%+.1f".format(it.report.firstClickErrorMs) }} ms, ditahan ${runs.map { it.report.firstHeldBy }}, " +
             "${runs.map { it.report.reason }.distinct()}")
@@ -443,6 +449,139 @@ class AuditTest {
         assertTrue(arrived.all { it == 8 }, "ketukan pengukur tidak sampai ke panel: $arrived")
     }
 
+    /** Lembar varian terbuka, tertutup, lalu terbuka lagi. Klik harus ditahan lalu lanjut sampai checkout. */
+    @Test
+    fun e9_lembarTertutupLaluTerbukaLagi() {
+        openTestScreen(Scene.REOPEN)
+        val runs = listOf(30, 40, 40, 50, 50).map { runTest(base.copy(gapMs = it, stopAfterMs = 10_000)) }
+        audit("lembar varian tertutup lalu terbuka lagi: ${runs.map { it.report.reason }.distinct()}, klik di Buat Pesanan " +
+            "${runs.map { it.onOrder }}, ditahan terlama ${runs.map { it.report.longestHoldMs }} ms, layar tidak terbaca " +
+            "${runs.map { it.report.unreadableMs.oneDecimal() }} ms")
+        for (r in runs) {
+            assertEquals(StopReason.CHECKED_OUT, r.report.reason)
+            assertEquals(0, r.onOrder)
+        }
+    }
+
+    /** Dua tombol beli sekaligus: ditahan 400 ms, lalu yang terdekat dipakai dan dicatat di Riwayat. */
+    @Test
+    fun e91_duaTombolBeli() {
+        openTestScreen(Scene.TWO_BUTTONS)
+        val runs = List(3) { runTest(base.copy(stopAfterMs = 10_000)) }
+        val history = RunHistory(inst.targetContext).all().first()
+        audit("dua tombol beli: ${runs.map { it.report.reason }.distinct()}, klik di tombol yang salah ${runs.map { it.onWrong }}, " +
+            "ditahan terlama ${runs.map { it.report.longestHoldMs }} ms. Riwayat: ${history.replace('\n', ' ')}")
+        screenshot("dua-tombol")
+        for (r in runs) {
+            assertEquals(StopReason.CHECKED_OUT, r.report.reason)
+            assertEquals(0, r.onWrong)
+            assertEquals(0, r.onOrder)
+            assertTrue(r.report.guessed)
+            assertTrue(r.report.longestHoldMs >= 400)
+        }
+        assertTrue("Ada beberapa tombol beli" in history)
+        // Kalau Buat Pesanan juga boleh ditekan, produk yang salah bisa terbeli. Jadi tidak menebak.
+        val careful = runTest(base.copy(checkoutStage = CheckoutStage.ORDER_PLACED, maxPrice = 99_000, priceGuard = true))
+        audit("dua tombol beli, sampai pesanan dibuat: ${careful.report.shortText()}")
+        assertEquals(StopReason.DURATION, careful.report.reason)
+        assertEquals(0, careful.onWrong)
+        assertNull(careful.onOrder)
+    }
+
+    /** Layar tiba-tiba tidak terbaca di tengah klik: sekejap = ditahan lalu lanjut, terus-menerus = run gagal. */
+    @Test
+    fun j0_layarTidakTerbacaSaatKlik() {
+        openTestScreen()
+        val point = padCenter()
+        val sawBlind = listOf(300L, 60_000L).map { blindMs ->
+            val finished = startNow(base.copy(stopAfterMs = 6_000), point)
+            waitFor("klik berjalan") { if (service.controller.clicks > 5) true else null }
+            service.pretendUnreadable = true
+            val before = service.controller.clicks
+            val r = try {
+                Thread.sleep(minOf(blindMs, 700))
+                val during = service.controller.clicks - before
+                if (blindMs < 700) service.pretendUnreadable = false
+                during to waitFor("selesai", 25_000) { finished() }
+            } finally {
+                service.pretendUnreadable = false
+            }
+            audit("layar tidak terbaca $blindMs ms: ${r.first} klik selama buta, total ${r.second.clicks}, ${r.second.reason}. " +
+                r.second.fullText().replace('\n', ' '))
+            r
+        }
+        assertEquals(StopReason.DURATION, sawBlind[0].second.reason, "gangguan sekejap tidak boleh menghentikan run")
+        assertTrue(sawBlind[0].second.clicks > 60)
+        assertEquals(StopReason.SCREEN_UNREADABLE, sawBlind[1].second.reason)
+        for ((during, _) in sawBlind) assertTrue(during <= 2, "$during klik dikirim tanpa bisa melihat layar")
+        assertTrue("RUN GAGAL" in RunHistory(inst.targetContext).all().first())
+    }
+
+    /** Layanan aksesibilitas dimatikan di tengah klik. */
+    @Test
+    fun j1_layananMatiSaatKlik() {
+        openTestScreen()
+        val finished = startNow(base.copy(stopAfterMs = 20_000), padCenter())
+        waitFor("klik berjalan") { if (service.controller.clicks > 5) true else null }
+        shell("settings delete secure enabled_accessibility_services")
+        val r = waitFor("berhenti", 25_000) { finished() }
+        val history = waitFor("riwayat") { RunHistory(inst.targetContext).all().firstOrNull()?.takeIf { "RUN GAGAL" in it } }
+        audit("layanan dimatikan saat klik: ${r.reason} setelah ${r.clicks} klik. Riwayat: ${history.replace('\n', ' ')}")
+        assertEquals(StopReason.SERVICE_STOPPED, r.reason)
+        assertTrue("layanan aksesibilitas dimatikan" in history)
+    }
+
+    /** Setelan 1.0.0 dan 1.1.0 yang tersimpan disesuaikan sekali, lalu pilihan pengguna dihormati. */
+    @Test
+    fun i0_setelanLama() {
+        val prefs = inst.targetContext.getSharedPreferences("setelan", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString("mulai", "31-12-2026 || 23:59:59.858").putBoolean("lead_otomatis", false)
+            .putInt("jeda", 30).putBoolean("sampai_pesanan", true).commit()
+        val store = SettingsStore(inst.targetContext)
+        val s = store.load()
+        audit("setelan 1.0.0 dibuka versi ini: harga=${s.priceGuard}/${s.maxPrice}, ${Schedule.format(s.startAt)} otomatis=${s.autoLead}, " +
+            "masalah=\"${s.problem()}\". Pemberitahuan: ${store.notice?.replace('\n', ' ')}")
+        assertTrue(s.priceGuard && s.maxPrice == null && s.autoLead && s.hasVariants == null)
+        assertEquals("01-01-2027 || 00:00:00.000", Schedule.format(s.startAt))
+        assertEquals(30, s.gapMs)
+        assertEquals(CheckoutStage.ORDER_PLACED, s.checkoutStage)
+        assertTrue("harga maksimum" in assertNotNull(s.problem()))
+        val main = inst.startActivitySync(
+            Intent(inst.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        inst.waitForIdleSync()
+        screenshot("setelan-lama")
+        onMain { main.finish() }
+        // Yang dimatikan pengguna sesudah itu tetap mati.
+        store.save(s.copy(priceGuard = false, autoLead = false, startAt = Schedule.parse("31-12-2026 || 23:59:59.858")))
+        val again = SettingsStore(inst.targetContext).load()
+        assertTrue(!again.priceGuard && !again.autoLead)
+        assertEquals("31-12-2026 || 23:59:59.858", Schedule.format(again.startAt))
+
+        prefs.edit().clear().putString("mulai", "31-12-2026 || 12:00:00.000").putBoolean("lead_otomatis", true)
+            .putBoolean("pembuka", true).putBoolean("pakai_harga", true).putLong("harga_maks", 55_000).commit()
+        val v110 = SettingsStore(inst.targetContext)
+        assertEquals(55_000L, v110.load().priceLimit)
+        assertEquals(true, v110.load().hasVariants)
+        assertNull(v110.notice)
+    }
+
+    /** EKSPERIMEN: usul "tahan 400 ms, lalu lanjut ketuk target terakhir" saat tidak ada tombol beli. */
+    @Test
+    fun z_eksperimenKetukButa() {
+        openTestScreen(Scene.SAME_SPOT)
+        for (limit in listOf(400L, null)) {
+            service.blindAfterMs = limit
+            val runs = try {
+                List(12) { runTest(base.copy(gapMs = 40, stopAfterMs = 10_000)) }
+            } finally {
+                service.blindAfterMs = null
+            }
+            audit("EKSPERIMEN lanjut buta setelah $limit ms: klik di Buat Pesanan ${runs.map { it.onOrder }}, ${runs.map { it.report.reason }.distinct()}")
+        }
+    }
+
     /** Layanan dimatikan saat jadwal terpasang, lalu alarm sistem yang memeriksanya tanpa layanan. */
     @Test
     fun j_layananDimatikan() {
@@ -479,7 +618,7 @@ class AuditTest {
         inst.targetContext.getSharedPreferences("setelan", Context.MODE_PRIVATE).edit().clear().commit()
         val fresh = SettingsStore(inst.targetContext).load()
         assertEquals(LocalTime.NOON, fresh.startAt.toLocalTime())
-        assertTrue(fresh.autoLead && fresh.openerMs == null && fresh.stopOnCheckout && fresh.checkoutStage == CheckoutStage.PAGE_OPENED)
+        assertTrue(fresh.autoLead && fresh.priceGuard && fresh.maxPrice == null && fresh.hasVariants == null && fresh.openerMs == null && fresh.stopOnCheckout && fresh.checkoutStage == CheckoutStage.PAGE_OPENED)
         val main = inst.startActivitySync(
             Intent(inst.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -503,6 +642,9 @@ class AuditTest {
     }
 
     private companion object {
+        /** Cukup banyak supaya p99 tidak sama saja dengan yang terburuk. */
+        const val SERIES = 100
+
         /** Namanya berbeda antarversi Android. */
         val HOTSPOT = listOf("Hotspot & tethering", "Portable hotspot")
     }

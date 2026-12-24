@@ -66,7 +66,10 @@ class MainActivity : Activity() {
     private lateinit var scheduleInfo: TextView
     private lateinit var modeChips: Map<Boolean, TextView>
     private lateinit var modeInfo: TextView
-    private lateinit var openerSwitch: Switch
+    private lateinit var variantChips: Map<Boolean, TextView>
+    private lateinit var variantInfo: TextView
+    private lateinit var noticeCard: View
+    private lateinit var noticeText: TextView
     private lateinit var gapField: EditText
     private lateinit var gapInfo: TextView
     private lateinit var gapChips: Map<Int, TextView>
@@ -125,7 +128,7 @@ class MainActivity : Activity() {
 
     private fun buildScreen(): View {
         val content = ui.column(16)
-        listOf(clockCard(), setupCard(), scheduleCard(), speedCard(), stopCard(), testCard(), historyCard())
+        listOf(noticeCard(), clockCard(), setupCard(), scheduleCard(), speedCard(), stopCard(), testCard(), historyCard())
             .forEach { content.addView(it, full().apply { bottomMargin = ui.dp(12) }) }
 
         val scroll = ScrollView(this).apply {
@@ -171,6 +174,20 @@ class MainActivity : Activity() {
 
     private fun TextView.isAccessibilityHeadingCompat() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
+    }
+
+    private fun noticeCard(): View {
+        noticeText = ui.text("", 14f)
+        noticeCard = card("Setelan lama disesuaikan").apply {
+            addView(noticeText, full())
+            addView(ui.space(10))
+            addView(ui.button("Mengerti") {
+                store.notice = null
+                noticeCard.visibility = View.GONE
+            }, LinearLayout.LayoutParams(WRAP, WRAP))
+            visibility = View.GONE
+        }
+        return noticeCard
     }
 
     private fun clockCard(): View = card(null).apply {
@@ -298,16 +315,15 @@ class MainActivity : Activity() {
         scheduleInfo = ui.text("", 15f, bold = true)
         addView(scheduleInfo, full())
         addView(ui.divider())
-        openerSwitch = Switch(context)
-        addView(
-            switchRow(
-                "Ketukan pembuka",
-                "Satu ketukan ${ClickSettings.DEFAULT_OPENER_MS} ms lebih awal untuk membuka pilihan varian. Hanya untuk " +
-                    "produk yang punya varian: tanpa varian, checkout bisa terbuka duluan dengan harga normal.",
-                openerSwitch,
-            ) { on -> update { it.copy(openerMs = if (on) ClickSettings.DEFAULT_OPENER_MS else null) } },
-            full(),
-        )
+        addView(ui.text("Produknya punya varian (warna, ukuran)?", 15f, bold = true))
+        addView(ui.space(8))
+        variantChips = mapOf(true to "Punya varian", false to "Tanpa varian").mapValues { (yes, label) ->
+            ui.chip(label) { update { it.copy(hasVariants = yes) } }
+        }
+        addView(chipRow(variantChips.values.toList()), full())
+        addView(ui.space(8))
+        variantInfo = ui.text("", 14f, ui.color(R.color.muted))
+        addView(variantInfo, full())
     }
 
     private fun speedCard(): View = card("Kecepatan klik").apply {
@@ -399,10 +415,10 @@ class MainActivity : Activity() {
 
             priceSwitch = Switch(context)
             priceField = numberField(9, 16f) { text ->
-                val v = text.toLongOrNull() ?: return@numberField
-                store.maxPrice = v
-                if (priceSwitch.isChecked) update { it.copy(maxPrice = v) } else renderChoices()
+                update { it.copy(maxPrice = text.toLongOrNull()) }
             }.apply {
+                hint = "wajib diisi"
+                setHintTextColor(ui.color(R.color.muted))
                 contentDescription = "Harga maksimum dalam rupiah"
                 gravity = Gravity.CENTER
             }
@@ -412,7 +428,7 @@ class MainActivity : Activity() {
                     addView(priceField, weight().apply { marginStart = ui.dp(10) })
                     addView(
                         priceSwitch.apply { contentDescription = "Pakai harga maksimum" }.wired { on ->
-                            update { it.copy(maxPrice = if (on) store.maxPrice else null) }
+                            update { it.copy(priceGuard = on) }
                         },
                         switchParams(),
                     )
@@ -583,8 +599,8 @@ class MainActivity : Activity() {
             it.copy(
                 autoLead = auto,
                 startAt = when {
-                    auto && !exact -> it.startAt.withNano(0).plusSeconds(1)
-                    !auto && exact -> it.startAt.minusNanos(MANUAL_LEAD_MS * NANOS_PER_MS)
+                    auto -> Schedule.nextWholeSecond(it.startAt)
+                    exact -> it.startAt.minusNanos(MANUAL_LEAD_MS * NANOS_PER_MS)
                     else -> it.startAt
                 },
             )
@@ -638,7 +654,6 @@ class MainActivity : Activity() {
             timeFields[i].setText(if (i == 3) "%03d".format(v) else "%02d".format(v))
             timeFields[i].markValid(true)
         }
-        openerSwitch.isChecked = settings.openerMs != null
         gapField.setText(settings.gapMs.toString())
         durationSwitch.isChecked = settings.stopAfterMs != null
         durationField.setText((store.durationMs / 1000.0).let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() })
@@ -648,8 +663,12 @@ class MainActivity : Activity() {
         val words = if (settings.checkoutStage == CheckoutStage.PAGE_OPENED) settings.pageKeywords else settings.orderKeywords
         keywordField.setText(words.joinToString("\n"))
         buyField.setText(settings.buyKeywords.joinToString("\n"))
-        priceSwitch.isChecked = settings.maxPrice != null
-        priceField.setText(store.maxPrice.toString())
+        priceSwitch.isChecked = settings.priceGuard
+        priceField.setText(settings.maxPrice?.toString().orEmpty())
+        store.notice.let {
+            noticeText.text = it.orEmpty()
+            noticeCard.visibility = if (it == null) View.GONE else View.VISIBLE
+        }
         filling = false
         renderChoices()
     }
@@ -679,10 +698,22 @@ class MainActivity : Activity() {
         } else {
             "Klik terus berjalan di halaman checkout dan bisa menekan Buat Pesanan. Itu pembelian sungguhan."
         }
-        priceInfo.text = PriceRules.format(store.maxPrice) + if (pageStage) {
-            ". Kalau total di halaman checkout melewati batas ini, panel berubah merah."
-        } else {
-            ". Buat Pesanan hanya ditekan kalau totalnya terbaca dan tidak melewati batas ini."
+        variantChips.forEach { (yes, chip) -> ui.styleChip(chip, settings.hasVariants == yes) }
+        variantInfo.text = when (settings.hasVariants) {
+            null -> "Wajib dipilih, karena menentukan ketukan pembuka."
+            true ->
+                "Ketukan pembuka menyala: satu ketukan ${ClickSettings.OPENER_MS} ms lebih awal supaya lembar varian sudah " +
+                    "terbuka. Pilih variannya dulu, karena aplikasi ini hanya mengetuk tombol beli."
+            false -> "Ketukan pembuka mati. Tanpa varian, ketukan itu membuka checkout sebelum sesi mulai dan sesinya terlewat."
+        }
+        val limit = settings.maxPrice
+        priceInfo.setTextColor(ui.color(if (settings.priceGuard) R.color.muted else R.color.warn))
+        priceInfo.text = when {
+            !settings.priceGuard -> "Penjaga harga mati. Harga normal tidak akan ditandai."
+            limit == null ->
+                "Isi harga flash sale ditambah ongkir. Jangan pakai harga yang tampil sekarang: sebelum sesi mulai itu masih harga normal."
+            pageStage -> "${PriceRules.format(limit)}. Kalau total di halaman checkout melewati batas ini, panel berubah merah."
+            else -> "${PriceRules.format(limit)}. Buat Pesanan hanya ditekan kalau totalnya terbaca dan tidak melewati batas ini."
         }
         renderSchedule()
     }

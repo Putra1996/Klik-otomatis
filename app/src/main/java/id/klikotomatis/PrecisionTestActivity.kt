@@ -52,6 +52,12 @@ class PrecisionTestActivity : Activity() {
 
         /** Tombolnya "Ingatkan Saya" sampai sesaat setelah jam mulai. */
         REMINDER,
+
+        /** Lembar varian tertutup sendiri di tengah klik, lalu terbuka lagi. */
+        REOPEN,
+
+        /** Dua tombol "Beli Sekarang" di lembar varian. Yang lebih jauh dari titik klik tidak berfungsi. */
+        TWO_BUTTONS,
     }
 
     private val ui by lazy { Ui(this) }
@@ -68,12 +74,16 @@ class PrecisionTestActivity : Activity() {
     private val dialogs = ArrayList<Dialog>()
     private val layers = ArrayList<View>()
     private var sheetClicks = 0
+    private var sheetOpens = 0
+    private var productClicks = 0
+    private var wrongClicks = 0
     private var orderClicks = 0
     private var reminderClicks = 0
     private var checkoutShown = false
 
     private val scene: Scene?
         get() = intent.getStringExtra(EXTRA_SCENE)?.let { Scene.valueOf(it) } ?: Scene.MOVED.takeIf { flowSwitch.isChecked }
+    private val seriesRuns: Int get() = intent.getIntExtra(EXTRA_RUNS, SERIES_RUNS)
     private val sheetAfter: Int get() = intent.getIntExtra(EXTRA_SHEET_AFTER, 10)
 
     /** Kesalahan klik pertama tiap jadwal, jeda antar klik, dan jumlah klik di "Uji 20 kali". */
@@ -178,6 +188,9 @@ class PrecisionTestActivity : Activity() {
         closePages()
         received.clear()
         sheetClicks = 0
+        sheetOpens = 0
+        productClicks = 0
+        wrongClicks = 0
         orderClicks = 0
         reminderClicks = 0
         checkoutShown = false
@@ -203,7 +216,7 @@ class PrecisionTestActivity : Activity() {
                     pad.become("Buat Pesanan", R.color.warn)
                 }
             }
-            else -> if (received.size == sheetAfter) openSheet()
+            else -> if (++productClicks % sheetAfter == 0 && dialogs.isEmpty() && layers.isEmpty()) openSheet()
         }
     }
 
@@ -212,12 +225,21 @@ class PrecisionTestActivity : Activity() {
     }
 
     private fun openSheet() {
+        val closeEarly = scene == Scene.REOPEN && ++sheetOpens == 1
+        sheetClicks = 0
         val button = pad {
-            if (++sheetClicks == SHEET_CLICKS) openCheckout()
+            sheetClicks++
+            if (closeEarly && sheetClicks == CLOSE_AFTER) closePages() else if (sheetClicks == SHEET_CLICKS) openCheckout()
         }
         button.become("Beli Sekarang", R.color.accent)
         val lift = if (scene == Scene.SAME_SPOT) 0 else ui.dp(190)
-        openPage(0x99000000.toInt(), button, lift, ui.text("Pilih varian", 18f, Color.WHITE, bold = true))
+        val content = ui.column().apply {
+            addView(ui.text("Pilih varian", 18f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER }, full())
+            if (scene == Scene.TWO_BUTTONS) {
+                addView(pad { wrongClicks++ }.apply { become("Beli Sekarang", R.color.accent) }, full(pad.height))
+            }
+        }
+        openPage(0x99000000.toInt(), button, lift, content)
     }
 
     private fun openCheckout() {
@@ -307,7 +329,7 @@ class PrecisionTestActivity : Activity() {
         result.text = if (s == null) {
             "Klik pertama dijadwalkan pada ${data.getString(TestBridge.TEXT)}.\nJangan sentuh layar."
         } else {
-            "Uji ke-${s.firsts.size + 1} dari $SERIES_RUNS. Jangan sentuh layar."
+            "Uji ke-${s.firsts.size + 1} dari $seriesRuns. Jangan sentuh layar."
         }
         if (scene == Scene.REMINDER) {
             val wait = (data.getLong(TestBridge.TARGET) - androidClock.now()) / NANOS_PER_MS + SALE_LATE_MS
@@ -345,13 +367,21 @@ class PrecisionTestActivity : Activity() {
             first?.let { append("Klik pertama diterima ${it.signedMs()} dari jadwal.\n") }
             append("${received.size} klik diterima dari ${data.getInt(TestBridge.CLICKS)} yang dikirim.\n")
             if (gaps.isNotEmpty()) {
-                append("Jeda rata-rata ${gaps.average().oneDecimal()} ms, 95% di bawah ${gaps.percentile(95.0).oneDecimal()} ms.\n")
+                append("Jeda rata-rata ${gaps.average().oneDecimal()} ms, ${tail(gaps)}.\n")
             }
             append("Latensi sentuhan ${data.getDouble(TestBridge.LATENCY).oneDecimal()} ms (sudah dikompensasi).\n")
             append("Berhenti: $reason.")
             if (checkoutShown) append("\n$orderClicks klik mengenai Buat Pesanan.")
+            if (scene == Scene.TWO_BUTTONS) append("\n$wrongClicks klik di tombol yang salah.")
             if (scene == Scene.REMINDER) append("\n$reminderClicks klik mengenai Ingatkan Saya.")
         }
+    }
+
+    /** p99 hanya berarti kalau datanya cukup; di bawah 100 nilainya sama saja dengan yang terburuk. */
+    private fun tail(values: List<Double>): String = buildString {
+        append("p95 ${values.percentile(95.0).oneDecimal()} ms")
+        if (values.size >= 100) append(", p99 ${values.percentile(99.0).oneDecimal()} ms")
+        append(", terburuk ${values.max().oneDecimal()} ms")
     }
 
     // ---- Uji 20 kali ----
@@ -377,7 +407,7 @@ class PrecisionTestActivity : Activity() {
         s.gaps += gaps
         s.sent += data.getInt(TestBridge.CLICKS)
         s.received += received.size
-        if (data.getBoolean(TestBridge.ABORTED) || s.firsts.size >= SERIES_RUNS) stopSeries() else runTest()
+        if (data.getBoolean(TestBridge.ABORTED) || s.firsts.size >= seriesRuns) stopSeries() else runTest()
     }
 
     private fun showSeries(s: Series) {
@@ -387,11 +417,13 @@ class PrecisionTestActivity : Activity() {
         result.text = buildString {
             append("Hasil ${s.firsts.size} jadwal.\n")
             append("Klik pertama meleset: median ${errors.percentile(50.0).oneDecimal()} ms, ")
-            append("p95 ${errors.percentile(95.0).oneDecimal()} ms, terburuk ${errors.max().oneDecimal()} ms.\n")
-            append("Jeda klik: median ${s.gaps.percentile(50.0).oneDecimal()} ms, p95 ${s.gaps.percentile(95.0).oneDecimal()} ms.\n")
+            append("${tail(errors)}.\n")
+            if (s.gaps.isNotEmpty()) {
+                append("Jeda klik (${s.gaps.size} jeda): median ${s.gaps.percentile(50.0).oneDecimal()} ms, ${tail(s.gaps)}.\n")
+            }
             append("Klik hilang: ${s.sent - s.received} dari ${s.sent}.\n")
             append("Diukur terhadap jam server versi aplikasi. Jam Shopee sendiri hanya diketahui sampai ±0,1 detik.\n")
-            append("Rincian: ${s.firsts.joinToString("  ") { it.oneDecimal() }}")
+            if (s.firsts.size <= SERIES_RUNS) append("Rincian: ${s.firsts.joinToString("  ") { it.oneDecimal() }}")
         }
     }
 
@@ -399,8 +431,10 @@ class PrecisionTestActivity : Activity() {
         /** Nama [Scene]; dipakai audit. */
         const val EXTRA_SCENE = "alur"
         const val EXTRA_SHEET_AFTER = "lembar-setelah"
+        const val EXTRA_RUNS = "jumlah-uji"
         const val SERIES_RUNS = 20
         private const val SHEET_CLICKS = 10
+        private const val CLOSE_AFTER = 4
         private const val SWAP_AFTER = 20
         private const val CHECKOUT_LOAD_MS = 700L
         private const val SALE_LATE_MS = 300L

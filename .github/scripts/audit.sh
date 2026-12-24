@@ -14,7 +14,7 @@ adb logcat -c
     adb shell "sendevent $keys 1 114 1; sendevent $keys 0 0 0; sleep 0.1; sendevent $keys 1 114 0; sendevent $keys 0 0 0" </dev/null
   done ) &
 helper=$!
-adb shell am instrument -w -r id.klikotomatis.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentasi.txt"
+adb shell am instrument -w -r ${UJI:+-e class $UJI} id.klikotomatis.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/instrumentasi.txt"
 kill $helper 2>/dev/null
 # Proses dimatikan saat menunggu, lalu layanannya dihidupkan lagi oleh sistem: tinggal catatan jadwal yang tersisa.
 adb shell am force-stop id.klikotomatis
@@ -23,7 +23,7 @@ adb shell settings delete secure enabled_accessibility_services >/dev/null
 adb shell settings put secure enabled_accessibility_services id.klikotomatis/id.klikotomatis.ClickerService
 sleep 8
 adb shell screencap -p /data/local/tmp/audit-proses-mati.png
-echo "::notice title=proses mati API $3::notifikasi: $(adb shell dumpsys notification --noredact | grep -c 'pkg=id.klikotomatis'), isi: $(adb shell dumpsys notification --noredact | grep -m1 -o 'menunggu 31-12-2026[^.]*')"
+echo "::notice title=proses mati API $3::notifikasi: $(adb shell dumpsys notification --noredact | grep -c 'pkg=id.klikotomatis'), isi: $(adb shell dumpsys notification --noredact | grep -m1 -o 'Jadwal 31-12-2026[^.]*'), riwayat: $(adb shell cat /data/data/id.klikotomatis/shared_prefs/riwayat.xml | grep -m1 -o 'RUN GAGAL[^.]*. [^.]*')"
 adb logcat -d -s AUDIT:I -v raw | grep -v '^---' > "$out/angka.txt"
 adb logcat -d > "$out/logcat.txt"
 adb logcat -d -s LIHAT:I -v raw | grep -v '^---' > "$out/lihat.txt"

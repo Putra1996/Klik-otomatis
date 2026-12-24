@@ -1,7 +1,7 @@
 package id.klikotomatis.core
 
 /** Kenapa sebuah ketukan belum boleh dikirim. */
-enum class Refusal { NO_TARGET, PAGE_SETTLING, APP_STALLED, NOT_CHECKED_YET }
+enum class Refusal { NO_TARGET, UNREADABLE, PAGE_SETTLING, APP_STALLED, NOT_CHECKED_YET }
 
 /**
  * Menentukan kapan ketukan boleh dikirim, berdasarkan pemeriksaan layar terakhir.
@@ -25,6 +25,7 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     @Volatile private var holdUntil = NEVER
     @Volatile private var pageChanged = false
     @Volatile private var blocked = false
+    @Volatile private var unreadable = false
 
     /** Sejak saat ini pemeriksa layar sebaiknya diam sampai klik pertama terkirim. */
     @Volatile var quietFrom = Long.MAX_VALUE - QUIET_MAX
@@ -44,11 +45,21 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     /**
      * [clean]: layar terbaca, tidak ada tanda checkout, dan titik klik layak diketuk.
      * [blocked]: titik klik terbukti tidak layak, jadi jangan mengetuk sampai ada pemeriksaan yang bilang
-     * sebaliknya. Null = tidak tahu, keadaan sebelumnya dipertahankan.
+     * sebaliknya.
      */
-    fun probeEnded(clean: Boolean, blocked: Boolean? = false) {
-        if (blocked != null) this.blocked = blocked
+    fun probeEnded(clean: Boolean, blocked: Boolean = false) {
+        this.blocked = blocked
+        unreadable = false
         if (clean) cleanProbeStart = probeSince
+        probeSince = NEVER
+    }
+
+    /**
+     * Layarnya tidak terbaca sama sekali, jadi tidak ada yang tahu apa yang akan terketuk. Tahan sampai
+     * terbaca lagi, juga di halaman awal. [blocked] tidak dibuka oleh pembacaan yang gagal.
+     */
+    fun probeFailed() {
+        unreadable = strict
         probeSince = NEVER
     }
 
@@ -74,7 +85,7 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
      * pemeriksaan yang sedang berjalan. Penting setelah ketukan pembuka: klik berikutnya harus tepat di jamnya.
      */
     private val answered: Boolean
-        get() = strict && pageChanged && !blocked && lastTapEnd != NEVER && holdUntil > lastTapEnd && cleanProbeStart >= holdUntil
+        get() = strict && pageChanged && !blocked && !unreadable && lastTapEnd != NEVER && holdUntil > lastTapEnd && cleanProbeStart >= holdUntil
 
     /** Jangan membebani aplikasi target dengan pemeriksaan yang tidak diperlukan tepat di waktu mulai. */
     fun quietAt(now: Long): Boolean = answered && now in quietFrom until quietFrom + QUIET_MAX
@@ -82,13 +93,14 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     fun mayTap(now: Long): Boolean = refusal(now) == null
 
     fun refusal(now: Long): Refusal? {
+        if (unreadable) return Refusal.UNREADABLE
         if (blocked) return Refusal.NO_TARGET
         if (now < holdUntil) return Refusal.PAGE_SETTLING
         if (answered) return null
         // Aplikasi target tidak menjawab = layarnya macet. Ketukan sekarang hanya menumpuk di antrean
         // lalu mendarat sekaligus di halaman berikutnya.
         val since = probeSince
-        if (since != NEVER && now - since in STALL..STALL_MAX) return Refusal.APP_STALLED
+        if (since != NEVER && now - since >= STALL && (strict || now - since <= STALL_MAX)) return Refusal.APP_STALLED
         val tapEnd = lastTapEnd
         if (!strict || tapEnd == NEVER) return null
         val clean = cleanProbeStart

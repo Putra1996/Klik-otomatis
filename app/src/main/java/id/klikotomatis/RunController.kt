@@ -13,6 +13,7 @@ import id.klikotomatis.core.Hold
 import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.NANOS_PER_SEC
 import id.klikotomatis.core.PreciseWaiter
+import id.klikotomatis.core.Refusal
 import id.klikotomatis.core.RunPlan
 import id.klikotomatis.core.RunSignals
 import id.klikotomatis.core.Schedule
@@ -64,7 +65,9 @@ class RunController(private val service: ClickerService) {
     private var watcher: ScreenWatcher? = null
 
     val clicks: Int get() = signals.clicks
-    val hold: Hold? get() = watcher?.hold
+    /** Alasan ketukan sedang ditahan, atau null. */
+    val holdText: String? get() = watcher?.let { if (it.unreadable) Refusal.UNREADABLE.text() else it.hold?.text() }
+    val heldMs: Long get() = (watcher?.heldAt(androidClock.now()) ?: 0) / NANOS_PER_MS
 
     /**
      * Pasang jadwal, atau mulai segera kalau [immediate]. Panggil dari thread utama.
@@ -79,7 +82,7 @@ class RunController(private val service: ClickerService) {
         onFinished: (RunReport) -> Unit = {},
     ): String? {
         if (phase != Phase.IDLE) return "Masih ada proses yang berjalan."
-        settings.problem()?.let { return it }
+        settings.problem(immediate)?.let { return it }
         if (!power.isInteractive) return "Layar mati."
         if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return "Layar masih terkunci."
         if (!immediate) schedulingProblem(settings)?.let { return it }
@@ -106,7 +109,7 @@ class RunController(private val service: ClickerService) {
         return null
     }
 
-    fun stop() = signals.requestStop(StopReason.USER_STOP)
+    fun stop(reason: StopReason = StopReason.USER_STOP) = signals.requestStop(reason)
 
     fun onWindowChanged(packageName: String?) {
         watcher?.onWindowChanged(packageName)
@@ -226,7 +229,7 @@ class RunController(private val service: ClickerService) {
             )
         val atCheckoutPage = result.reason == StopReason.CHECKED_OUT && settings.checkoutStage == CheckoutStage.PAGE_OPENED &&
             watcher.detail in settings.pageKeywords
-        if (atCheckoutPage) watcher.waitForTotal(if (settings.maxPrice != null) 2_500 else 600)
+        if (atCheckoutPage) watcher.waitForTotal(if (settings.priceLimit != null) 2_500 else 600)
         return RunReport(
             title = title,
             clicks = result.clicks,
@@ -237,7 +240,15 @@ class RunController(private val service: ClickerService) {
             openerSent = result.openerSent,
             firstHeldBy = result.firstHeldBy,
             total = watcher.total,
-            maxPrice = settings.maxPrice,
+            maxPrice = settings.priceLimit,
+            longestHoldMs = result.longestHoldNanos / NANOS_PER_MS,
+            longestHoldText = when (result.longestHoldBy) {
+                null -> null
+                Refusal.NO_TARGET -> (watcher.holds.longestWhy ?: Hold.NO_BUY_BUTTON).text()
+                else -> result.longestHoldBy.text()
+            },
+            guessed = watcher.guessed != null,
+            unreadableMs = watcher.unreadableMs,
             atCheckoutPage = atCheckoutPage,
             firstClickErrorMs = if (immediate) null else result.firstDispatchNanos?.let { (it - fireAt) / 1e6 },
             averageGapMs = result.averageGapNanos?.let { it / 1e6 },

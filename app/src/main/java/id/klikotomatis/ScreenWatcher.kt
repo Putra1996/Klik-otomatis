@@ -3,10 +3,12 @@ package id.klikotomatis
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
+import id.klikotomatis.core.BlindWatch
 import id.klikotomatis.core.CheckoutRules
 import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickSettings
 import id.klikotomatis.core.Hold
+import id.klikotomatis.core.HoldTimer
 import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.Pick
 import id.klikotomatis.core.PriceRules
@@ -63,6 +65,13 @@ class ScreenWatcher(
     @Volatile
     private var baseline = Baseline(null, NO_WINDOW, emptySet(), null, TargetPicker(original, emptyList(), null, screenWidth))
     private var overLimitSince = 0L
+    private val blind = BlindWatch()
+    val holds = HoldTimer()
+
+    /** Tombol yang dipilih saat ada beberapa tombol beli, atau null kalau tidak pernah ragu. */
+    @Volatile
+    var guessed: Spot? = null
+        private set
 
     @Volatile
     var detail: String? = null
@@ -82,7 +91,13 @@ class ScreenWatcher(
     private val watchBeforeFirstTap: Boolean
         get() = guard.strict && (baseline.picker.startedOnReminder || priceGuarded && settings.pageKeywords.any { it in baseline.alreadyVisible })
 
-    private val priceGuarded = settings.checkoutStage == CheckoutStage.ORDER_PLACED && settings.maxPrice != null
+    private val priceGuarded = settings.checkoutStage == CheckoutStage.ORDER_PLACED && settings.priceLimit != null
+
+    /** Waktu terlama layar tidak terbaca di run ini. */
+    val unreadableMs: Double get() = blind.longest / 1e6
+    val unreadable: Boolean get() = blind.since != 0L
+
+    fun heldAt(now: Long): Long = blind.since.let { if (it != 0L) now - it else holds.heldAt(now) }
 
     /** Dijalankan dua kali: yang pertama menghangatkan jalur aksesibilitas di aplikasi target. */
     fun captureBaseline(): Baseline {
@@ -153,7 +168,9 @@ class ScreenWatcher(
 
     /** Di Android 13+ akar layar bisa diambil tanpa ikut menyalin puluhan elemen di bawahnya. */
     private fun activeRoot(): AccessibilityNodeInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (service.pretendUnreadable) {
+            null
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             service.getRootInActiveWindow(0)
         } else {
             service.rootInActiveWindow
@@ -212,9 +229,16 @@ class ScreenWatcher(
                 guard.windowChanged(androidClock.now())
             }
             if (root == null) {
-                guard.probeEnded(clean = false, blocked = null)
+                guard.probeFailed()
+                if (guard.strict && blind.failed(androidClock.now())) {
+                    signals.requestStop(StopReason.SCREEN_UNREADABLE)
+                    return
+                }
             } else {
+                blind.readable()
                 hold = if (guard.strict) aim(root, sameWindow = root.windowId == home) else null
+                val heldFor = holds.update(hold, androidClock.now())
+                if (hold == Hold.NO_BUY_BUTTON && service.blindAfterMs?.let { heldFor >= it * NANOS_PER_MS } == true) hold = null // EKSPERIMEN
                 if (hold == Hold.PRICE_TOO_HIGH && overLimitFor(OVER_LIMIT_CONFIRM)) {
                     signals.requestStop(StopReason.PRICE_TOO_HIGH)
                     return
@@ -224,7 +248,7 @@ class ScreenWatcher(
             val took = androidClock.now() - started
             synchronized(probeTimes) { probeTimes += took }
             // Dibangunkan lebih awal oleh ketukan berikutnya atau halaman baru.
-            LockSupport.parkNanos(maxOf(if (hold != null) POLL_HELD else POLL, took))
+            LockSupport.parkNanos(maxOf(if (hold != null && root != null) POLL_HELD else POLL, took))
         }
     }
 
@@ -238,16 +262,29 @@ class ScreenWatcher(
         when (val pick = baseline.picker.pick(sameWindow, buttons, reminder)) {
             is Pick.Wait -> return pick.why
             is Pick.Tap -> target.spot = pick.spot
+            is Pick.Unsure -> target.spot = decide(pick) ?: return Hold.MANY_BUY_BUTTONS
         }
         if (!priceGuarded || buttons.none { CheckoutRules.isButton(it.text, settings.pageKeywords) }) return null
         val now = PriceRules.findTotal(ScreenReader.allTexts(root)) ?: return Hold.PRICE_UNKNOWN
         total = now
-        if (now > settings.maxPrice!!) {
+        if (now > settings.priceLimit!!) {
             if (overLimitSince == 0L) overLimitSince = androidClock.now()
             return Hold.PRICE_TOO_HIGH
         }
         overLimitSince = 0
         return null
+    }
+
+    /**
+     * Beberapa tombol beli sekaligus: tahan sebentar, lalu pakai yang terdekat dengan target terakhir. Semua
+     * pilihannya tombol beli yang terlihat, jadi ini bukan ketukan buta. Tidak berlaku kalau "Buat Pesanan"
+     * juga boleh ditekan, karena produk yang salah bisa langsung terbeli.
+     */
+    private fun decide(pick: Pick.Unsure): Spot? {
+        guessed?.let { g -> if (pick.options.any { g in it }) return g }
+        if (settings.checkoutStage == CheckoutStage.ORDER_PLACED) return null
+        if (holds.update(Hold.MANY_BUY_BUTTONS, androidClock.now()) < HoldTimer.DECIDE_AFTER) return null
+        return pick.nearest(target.spot).center.also { guessed = it }
     }
 
     /** Potongan harga bisa baru masuk sesaat setelah halaman tampil, jadi jangan menyerah di bacaan pertama. */

@@ -220,8 +220,52 @@ class ClickEngineTest {
         assertTrue(w.taps.first() in ready..ready + ms(2))
         assertEquals(StopReason.DURATION, r.reason)
         // Pemeriksaan yang gagal membaca layar tidak membuka blokir.
-        val g = ScreenGuard(strict = true, gapNanos = ms(40)).apply { block(); probeEnded(clean = false, blocked = null) }
+        val g = ScreenGuard(strict = true, gapNanos = ms(40)).apply { block(); probeFailed() }
         assertTrue(!g.mayTap(ms(99_000)))
+    }
+
+    @Test
+    fun `layar yang tidak terbaca menahan ketukan juga di halaman awal`() {
+        val w = World()
+        w.guard = ScreenGuard(strict = true, gapNanos = ms(40))
+        val blind = w.now + ms(3_000 + 300)
+        w.events[blind] = { w.guard.probeFailed() }
+        w.events[blind + ms(500)] = { w.guard.probeStarted(blind + ms(500)); w.guard.probeEnded(clean = true) }
+        val r = w.run(gap = 40, duration = 1_500)
+        assertTrue(w.taps.any { it < blind })
+        assertEquals(0, w.taps.count { it > blind && it < blind + ms(500) }, "ketukan buta")
+        assertTrue(w.taps.any { it >= blind + ms(500) }, "tidak lanjut setelah terbaca lagi")
+        assertEquals(Refusal.UNREADABLE, r.longestHoldBy)
+        assertTrue(r.longestHoldNanos in ms(450)..ms(501), "${r.longestHoldNanos / 1e6}")
+        // Pengguna yang mematikan deteksi checkout memang memilih mengetuk tanpa membaca layar.
+        assertTrue(ScreenGuard(strict = false, gapNanos = ms(40)).apply { probeFailed() }.mayTap(ms(9_000)))
+    }
+
+    @Test
+    fun `layar tidak terbaca baru berarti gagal kalau terus-menerus`() {
+        val b = BlindWatch()
+        assertFalse(b.failed(ms(100)))
+        assertFalse(b.failed(ms(120)))
+        assertFalse(b.failed(ms(140)), "tiga pembacaan dalam 40 ms masih bisa pergantian halaman")
+        b.readable()
+        assertEquals(0, b.since)
+        assertFalse(b.failed(ms(5_000)))
+        assertFalse(b.failed(ms(6_100)), "baru dua pembacaan")
+        assertTrue(b.failed(ms(6_200)))
+        assertEquals(ms(1_200), b.longest)
+    }
+
+    @Test
+    fun `lama penahanan dihitung per alasan`() {
+        val t = HoldTimer()
+        assertEquals(0, t.update(Hold.NO_BUY_BUTTON, ms(1_000)))
+        assertEquals(ms(700), t.update(Hold.NO_BUY_BUTTON, ms(1_700)))
+        assertEquals(0, t.update(Hold.MANY_BUY_BUTTONS, ms(1_710)))
+        assertEquals(ms(300), t.update(Hold.MANY_BUY_BUTTONS, ms(2_010)))
+        assertEquals(0, t.update(null, ms(2_020)))
+        assertEquals(0, t.heldAt(ms(9_000)))
+        assertEquals(ms(700), t.longest)
+        assertEquals(Hold.NO_BUY_BUTTON, t.longestWhy)
     }
 
     @Test

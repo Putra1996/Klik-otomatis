@@ -43,7 +43,10 @@ class TargetRulesTest {
     @Test
     fun `pilihan yang tidak jelas ditahan`() {
         val other = ScreenText("Beli Sekarang", 30, 1500, 1050, 1630)
-        assertEquals(noButton, picker(product).pick(false, listOf(sheetElsewhere, other)))
+        val unsure = picker(product).pick(false, listOf(other, sheetElsewhere)) as Pick.Unsure
+        assertEquals(2, unsure.options.size)
+        assertEquals(sheetElsewhere, unsure.nearest(spot))
+        assertEquals(other, unsure.nearest(Spot(540f, 1400f)), "terdekat dengan target terakhir, bukan titik awal")
     }
 
     @Test

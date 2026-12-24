@@ -41,13 +41,19 @@ object Watchdog {
         context.getSystemService(AlarmManager::class.java).cancel(alarm(context))
     }
 
-    /** @return jadwal yang terputus, atau null kalau semuanya baik. */
-    fun check(context: Context): String? {
+    /**
+     * @param record catat ke Riwayat. Tidak perlu kalau run-nya masih sempat mencatat sendiri.
+     * @return jadwal yang terputus, atau null kalau semuanya baik.
+     */
+    fun check(context: Context, record: Boolean = true): String? {
         val title = prefs(context).getString(ARMED, null) ?: return null
         val alive = ClickerService.instance?.controller?.phase.let { it != null && it != RunController.Phase.IDLE }
         if (alive) {
             scheduleCheck(context)
             return null
+        }
+        if (record) {
+            RunHistory(context).add(title, "RUN GAGAL. Android menghentikan aplikasi sebelum klik selesai. Jumlah kliknya tidak diketahui.")
         }
         lost(context, title)
         return title
@@ -70,7 +76,7 @@ object Watchdog {
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
-        val text = "Android menghentikan layanan saat menunggu $title. Klik TIDAK akan jalan. Buka aplikasi dan pasang lagi."
+        val text = "Android menghentikan layanan. Jadwal $title TIDAK jalan atau terputus. Buka aplikasi dan pasang lagi."
         manager.notify(
             NOTIFICATION,
             Notification.Builder(context, CHANNEL)

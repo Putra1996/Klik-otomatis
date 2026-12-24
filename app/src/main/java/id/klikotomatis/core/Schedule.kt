@@ -25,6 +25,10 @@ object Schedule {
     )
 
     fun formatClock(epochNanos: Long): String = clock.format(fromEpochNanos(epochNanos))
+    fun formatTime(at: LocalDateTime): String = clock.format(at)
+
+    /** 11:59:59.858 menjadi 12:00:00.000: jam mulai yang dimaksud oleh waktu klik manual. */
+    fun nextWholeSecond(at: LocalDateTime): LocalDateTime = if (at.nano == 0) at else at.withNano(0).plusSeconds(1)
 
     /** Kemunculan [time] berikutnya setelah [now]. */
     fun next(now: LocalDateTime, time: LocalTime): LocalDateTime {

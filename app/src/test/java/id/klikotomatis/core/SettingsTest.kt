@@ -28,11 +28,35 @@ class SettingsTest {
 
     @Test
     fun `mode sampai pesanan wajib punya harga maksimum`() {
-        val s = ClickSettings(at, checkoutStage = CheckoutStage.ORDER_PLACED)
+        val s = ClickSettings(at, checkoutStage = CheckoutStage.ORDER_PLACED, hasVariants = false)
         assertNotNull(s.problem())
         assertNull(s.copy(maxPrice = 100_000).problem())
+        assertNotNull(s.copy(maxPrice = 100_000, priceGuard = false).problem(), "penjaganya tidak boleh mati di mode ini")
         assertTrue("Buat Pesanan" in s.tappableWords)
         assertFalse("Buat Pesanan" in ClickSettings(at).tappableWords)
+    }
+
+    @Test
+    fun `harga dan varian harus dijawab sebelum mulai`() {
+        val s = ClickSettings(at)
+        assertTrue(s.priceGuard)
+        assertTrue("harga maksimum" in assertNotNull(s.problem()))
+        assertTrue("varian" in assertNotNull(s.copy(maxPrice = 50_000).problem()))
+        assertNull(s.copy(maxPrice = 50_000).problem(immediate = true), "mulai langsung tidak memakai ketukan pembuka")
+        assertNull(s.copy(maxPrice = 50_000, hasVariants = false).problem())
+        assertNull(s.copy(priceGuard = false, hasVariants = true).problem())
+        assertNull(s.copy(stopOnCheckout = false, hasVariants = false).problem(), "tanpa deteksi checkout harga tidak dibaca")
+        assertEquals(800, s.copy(hasVariants = true).openerMs)
+        assertNull(s.copy(hasVariants = false).openerMs)
+        assertNull(s.copy(maxPrice = 50_000, priceGuard = false).priceLimit)
+    }
+
+    @Test
+    fun `waktu klik manual dibulatkan ke jam mulainya`() {
+        assertEquals("30-09-2026 || 12:00:00.000", Schedule.format(Schedule.nextWholeSecond(at)))
+        val midnight = LocalDateTime.of(2026, 12, 31, 23, 59, 59, 858_000_000)
+        assertEquals("01-01-2027 || 00:00:00.000", Schedule.format(Schedule.nextWholeSecond(midnight)))
+        assertEquals(midnight.withNano(0), Schedule.nextWholeSecond(midnight.withNano(0)))
     }
 
     private val originalZone = TimeZone.getDefault()
@@ -75,7 +99,7 @@ class SettingsTest {
 
     @Test
     fun `setelan tidak aman ditolak`() {
-        val ok = ClickSettings(at)
+        val ok = ClickSettings(at, priceGuard = false, hasVariants = false)
         assertNull(ok.problem())
         for (gap in listOf(30, 40, 50)) assertNull(ok.copy(gapMs = gap).problem())
         assertNotNull(ok.copy(gapMs = 5).problem())

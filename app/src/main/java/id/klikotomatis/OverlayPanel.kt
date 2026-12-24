@@ -207,7 +207,7 @@ class OverlayPanel(private val service: ClickerService) {
 
     fun warnLostSchedule(title: String) {
         show()
-        message = "Android menghentikan layanan saat menunggu $title. Jadwalnya batal. Buka lagi halaman produk, lalu ketuk Mulai."
+        message = "Android menghentikan layanan. Jadwal $title batal atau terputus. Buka lagi halaman produk, lalu ketuk Mulai."
         render()
     }
 
@@ -317,7 +317,7 @@ class OverlayPanel(private val service: ClickerService) {
             if (s.pageKeywords.any { it in found } && window.packageName == MainActivity.SHOPEE_PACKAGE) store.checkoutChecked = true
             listOf(
                 "Checkout: " + if (found.isEmpty()) "tidak terlihat" else found.joinToString { "\"$it\"" },
-                "Total: " + (total?.let { PriceRules.format(it) } ?: "tidak terbaca"),
+                "Total: " + (total?.let { PriceRules.format(it) + limitText(it, s.priceLimit) } ?: "tidak terbaca"),
                 "Tombol beli: " + when {
                     buy.isEmpty() -> "tidak terlihat"
                     buy.any { point in it } -> "ada di penanda"
@@ -326,6 +326,13 @@ class OverlayPanel(private val service: ClickerService) {
             ).joinToString("\n")
         }
         render()
+    }
+
+    /** Sebelum sesi mulai yang tampil adalah harga normal, jadi batas yang benar justru harus menolaknya. */
+    private fun limitText(total: Long, limit: Long?): String = when {
+        limit == null -> ""
+        total > limit -> ", ditolak batas ${PriceRules.format(limit)}"
+        else -> ", LOLOS batas ${PriceRules.format(limit)}. Kalau ini harga normal, turunkan batasnya."
     }
 
     private val tick = object : Runnable {
@@ -357,11 +364,13 @@ class OverlayPanel(private val service: ClickerService) {
             alarmShown = alarm
             root.background = ui.rounded(ui.color(if (alarm) R.color.panel_stop else R.color.panel), 16)
         }
-        status.setTextColor(
-            ui.color(if (alarm) R.color.panel_ink else if (idle && problem != null) R.color.panel_warn else R.color.panel_muted),
-        )
+        val held = if (phase == Phase.RUNNING) controller.holdText else null
+        val stuck = held != null && controller.heldMs >= STUCK_MS
+        val warn = stuck || idle && (problem != null || report?.failed == true)
+        status.setTextColor(ui.color(if (alarm) R.color.panel_ink else if (warn) R.color.panel_warn else R.color.panel_muted))
         status.text = when {
-            phase == Phase.RUNNING && controller.hold != null -> "Ditahan: ${controller.hold!!.text()}. ${controller.clicks} klik."
+            held != null -> "Ditahan ${(controller.heldMs / 1000.0).oneDecimal()} detik: $held. ${controller.clicks} klik." +
+                if (stuck) "\nKalau tombolnya terlihat, ketuk sendiri." else ""
             !idle && controller.clicks > 0 -> "Mengetuk: ${controller.clicks} klik"
             !idle -> {
                 val at = controller.clickAtServerNanos
@@ -381,7 +390,19 @@ class OverlayPanel(private val service: ClickerService) {
 
     private fun idleText(): String {
         val s = store.load()
-        return "Jadwal ${Schedule.format(s.startAt)}\nSeret penanda ke tombol, lalu Mulai. ${syncText()}"
+        // Harga dan varian berbeda tiap produk, jadi ditampilkan supaya sisa produk sebelumnya ketahuan.
+        val limit = when {
+            !s.stopOnCheckout -> "Tanpa deteksi checkout"
+            !s.priceGuard -> "Penjaga harga mati"
+            s.maxPrice == null -> "Batas harga belum diisi"
+            else -> "Batas ${PriceRules.format(s.maxPrice)}"
+        }
+        val variants = when (s.hasVariants) {
+            null -> "varian belum dipilih"
+            true -> "punya varian"
+            false -> "tanpa varian"
+        }
+        return "Jadwal ${Schedule.format(s.startAt)}\n$limit, $variants\nSeret penanda ke tombol, lalu Mulai. ${syncText()}"
     }
 
     private fun View.show(yes: Boolean) {
@@ -447,6 +468,9 @@ class OverlayPanel(private val service: ClickerService) {
     private companion object {
         const val TOUCH_READY = 800 * NANOS_PER_MS
         const val MARKER_DP = 64
+
+        /** Halaman yang sedang dimuat wajar tertahan sebentar. */
+        const val STUCK_MS = 1_000
     }
 }
 

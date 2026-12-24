@@ -41,7 +41,18 @@ data class RunReport(
     val maxPrice: Long? = null,
     /** Berhenti di halaman checkout, dan "Buat Pesanan" belum ditekan. */
     val atCheckoutPage: Boolean = false,
+    /** Selang terlama ketukan ditahan, dan alasannya. */
+    val longestHoldMs: Long = 0,
+    val longestHoldText: String? = null,
+    /** Titik klik dipilih di antara beberapa tombol beli. */
+    val guessed: Boolean = false,
+    /** Waktu terlama layar tidak terbaca. */
+    val unreadableMs: Double = 0.0,
 ) {
+    /** Terputus karena gangguan, bukan karena aturan berhenti atau keputusan pengguna. */
+    val failed: Boolean
+        get() = reason == StopReason.SCREEN_UNREADABLE || reason == StopReason.SERVICE_STOPPED || reason == StopReason.GESTURE_FAILED
+
     /** Harga di halaman checkout melewati batas pengguna. */
     val tooExpensive: Boolean
         get() = reason == StopReason.PRICE_TOO_HIGH || atCheckoutPage && maxPrice != null && total != null && total > maxPrice
@@ -70,12 +81,16 @@ data class RunReport(
         StopReason.SCREEN_ROTATED -> "layar berputar"
         StopReason.GESTURE_FAILED -> "sistem menolak sentuhan. Matikan lalu nyalakan lagi layanan aksesibilitas"
         StopReason.HARD_LIMIT -> "batas pengaman 30 detik"
+        StopReason.SCREEN_UNREADABLE -> "layar tidak terbaca, jadi klik tidak diteruskan"
+        StopReason.SERVICE_STOPPED -> "layanan aksesibilitas dimatikan. Nyalakan lagi di setelan HP"
         StopReason.PRICE_TOO_HIGH -> "harga melewati batas. Buat Pesanan tidak ditekan"
     }
 
     fun shortText(): String = buildString {
         priceText()?.let { append(it).append('\n') }
+        if (failed) append("RUN GAGAL. ")
         append("$clicks klik. Berhenti: ${reasonText()}.")
+        if (guessed) append(" Ada beberapa tombol beli, yang terdekat dipakai. Periksa produknya.")
         if (openerSent && clicks == 0 && atCheckoutPage) {
             append(" Halaman ini dibuka ketukan pembuka, sebelum jamnya. Harganya mungkin masih normal.")
         }
@@ -88,22 +103,32 @@ data class RunReport(
             if (firstHeldBy != null) append(", ditahan karena ${firstHeldBy.text()}")
         }
         averageGapMs?.let { append("\nJeda rata-rata ${it.oneDecimal()} ms") }
+        if (longestHoldMs >= LONG_HOLD_MS && longestHoldText != null) {
+            append("\nDitahan paling lama ${(longestHoldMs / 1000.0).oneDecimal()} detik karena $longestHoldText")
+        }
+        if (unreadableMs > 0) append("\nLayar sempat tidak terbaca ${unreadableMs.oneDecimal()} ms")
         append("\nLatensi sentuhan ${latencyMs.oneDecimal()} ms")
         clockErrorMs?.let { append(", jam server ±${it.oneDecimal()} ms") }
         probeMs?.let { append("\nPemeriksaan layar ${it.oneDecimal()} ms") }
         if (cancelled > 0) append("\n$cancelled ketukan batal karena layar disentuh")
+    }
+
+    private companion object {
+        const val LONG_HOLD_MS = 400
     }
 }
 
 fun Hold.text(): String = when (this) {
     Hold.SALE_NOT_STARTED -> "tombolnya masih \"Ingatkan Saya\""
     Hold.NO_BUY_BUTTON -> "tombol beli tidak terlihat di halaman ini"
+    Hold.MANY_BUY_BUTTONS -> "ada beberapa tombol beli"
     Hold.PRICE_UNKNOWN -> "total harga belum terbaca"
     Hold.PRICE_TOO_HIGH -> "total harga melewati batas"
 }
 
 fun Refusal.text(): String = when (this) {
     Refusal.NO_TARGET -> "tombol beli belum terlihat"
+    Refusal.UNREADABLE -> "layar tidak terbaca"
     Refusal.PAGE_SETTLING -> "halaman baru saja berganti"
     Refusal.APP_STALLED -> "aplikasinya tidak menjawab"
     Refusal.NOT_CHECKED_YET -> "layar belum selesai diperiksa ulang"
@@ -115,8 +140,10 @@ class RunHistory(context: Context) {
 
     fun all(): List<String> = prefs.getString("isi", "").orEmpty().split(SEPARATOR).filter { it.isNotBlank() }
 
-    fun add(report: RunReport) {
-        val entries = listOf("${report.title}\n${report.fullText()}") + all()
+    fun add(report: RunReport) = add(report.title, report.fullText())
+
+    fun add(title: String, text: String) {
+        val entries = listOf("$title\n$text") + all()
         prefs.edit().putString("isi", entries.take(MAX).joinToString(SEPARATOR)).apply()
     }
 

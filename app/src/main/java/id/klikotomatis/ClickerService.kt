@@ -7,12 +7,18 @@ import android.content.res.Configuration
 import android.os.Build
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import id.klikotomatis.core.StopReason
 
 class ClickerService : AccessibilityService() {
     lateinit var controller: RunController
         private set
     lateinit var panel: OverlayPanel
         private set
+
+    /** Dipakai audit untuk meniru layar yang tiba-tiba tidak terbaca. */
+    @Volatile
+    internal var pretendUnreadable = false
+    @Volatile internal var blindAfterMs: Long? = null // EKSPERIMEN
 
     override fun onServiceConnected() {
         controller = RunController(this)
@@ -65,8 +71,9 @@ class ClickerService : AccessibilityService() {
     private fun shutDown() {
         if (instance !== this) return
         instance = null
-        Watchdog.check(this)
-        controller.stop()
+        // Run yang terputus mencatat sendiri hasilnya ke Riwayat.
+        Watchdog.check(this, record = false)
+        controller.stop(StopReason.SERVICE_STOPPED)
         panel.hide()
     }
 

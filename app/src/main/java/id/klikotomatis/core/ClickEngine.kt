@@ -2,7 +2,7 @@ package id.klikotomatis.core
 
 enum class StopReason {
     DURATION, CLICK_LIMIT, CHECKED_OUT, LEFT_APP, USER_STOP, TOUCH_CONFLICT, SCREEN_OFF, SCREEN_ROTATED, GESTURE_FAILED,
-    HARD_LIMIT, PRICE_TOO_HIGH
+    HARD_LIMIT, PRICE_TOO_HIGH, SCREEN_UNREADABLE, SERVICE_STOPPED
 }
 
 enum class TapResult { COMPLETED, CANCELLED, REJECTED, TIMEOUT }
@@ -47,6 +47,9 @@ data class EngineResult(
     val openerSent: Boolean = false,
     /** Yang menahan klik pertama tepat di waktu mulai, atau null kalau langsung terkirim. */
     val firstHeldBy: Refusal? = null,
+    /** Penahanan terlama selama run, dihitung sejak ketukan berikutnya seharusnya terkirim. */
+    val longestHoldNanos: Long = 0,
+    val longestHoldBy: Refusal? = null,
 ) {
     val firstDispatchNanos: Long? get() = dispatchedAt.firstOrNull()
     val averageGapNanos: Long?
@@ -100,14 +103,24 @@ class ClickEngine(
         var slot = plan.fireAtNanos
         var reason = stopReason()
         var firstHeldBy: Refusal? = null
+        var heldSince = 0L
+        var longestHold = 0L
+        var longestHoldBy: Refusal? = null
         while (reason == null) {
             val refusal = guard.refusal(clock.now())
             if (refusal != null) {
                 if (taps == 0 && firstHeldBy == null) firstHeldBy = refusal
+                val now = clock.now()
+                if (heldSince == 0L) heldSince = now
+                if (now - heldSince > longestHold) {
+                    longestHold = now - heldSince
+                    longestHoldBy = refusal
+                }
                 waiter.waitUntil(minOf(clock.now() + NANOS_PER_MS, endAt)) { signals.stop == null }
                 reason = stopReason()
                 continue
             }
+            heldSince = 0L
             val sent = clock.now()
             times[taps++] = sent
             when (tapper.tap()) {
@@ -134,7 +147,7 @@ class ClickEngine(
                 reason = stopReason()
             }
         }
-        return EngineResult(reason, clicks, cancelled, times.copyOf(taps), clock.now(), openerSent, firstHeldBy)
+        return EngineResult(reason, clicks, cancelled, times.copyOf(taps), clock.now(), openerSent, firstHeldBy, longestHold, longestHoldBy)
     }
 
     companion object {
