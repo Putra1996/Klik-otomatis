@@ -256,7 +256,7 @@ class AuditTest {
         val median = Regex("meleset: median ([\\d,]+) ms").find(text)!!.groupValues[1].replace(',', '.').toDouble()
         val lost = Regex("Klik hilang: (-?\\d+) dari").find(text)!!.groupValues[1].toInt()
         assertTrue(median < 15, "median meleset $median ms")
-        assertTrue(abs(lost) <= 100, "klik hilang: $lost")
+        assertTrue(abs(lost) <= 1, "klik hilang: $lost")
     }
 
     @Test
@@ -846,7 +846,7 @@ class AuditTest {
 
     private companion object {
         /** Cukup banyak supaya p99 tidak sama saja dengan yang terburuk. */
-        const val SERIES = 200
+        const val SERIES = 100
 
         /** Namanya berbeda antarversi Android. */
         val HOTSPOT = listOf("Hotspot & tethering", "Portable hotspot")

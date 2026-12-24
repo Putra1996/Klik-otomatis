@@ -51,7 +51,7 @@ Belum satu pun langkah ini pernah dijalankan di HP fisik. Jangan pakai untuk bar
 ## Memakai saat flash sale
 
 1. Atur waktu, kecepatan, dan aturan berhenti. Dua hal wajib dijawab untuk tiap produk: **harga maksimum** dan **punya varian atau tidak**.
-2. Ketuk **Buka panel di Shopee**, lalu buka halaman produknya. Kalau ada varian, pilih dulu warna dan ukurannya: aplikasi ini hanya mengetuk tombol beli.
+2. Nyalakan HP jauh sebelumnya, bukan sesaat sebelum sesi. Ketuk **Buka panel di Shopee**, lalu buka halaman produknya. Kalau ada varian, pilih dulu warna dan ukurannya: aplikasi ini hanya mengetuk tombol beli.
 3. Seret penanda merah ke tombol **Beli Sekarang**. Tombol "Ingatkan Saya" juga boleh: aplikasi menunggu sampai berubah jadi tombol beli.
 4. Ketuk **Mulai** paling lambat 6 detik sebelum waktunya; lebih baik 2 menit supaya jam sempat disinkronkan ulang. Biarkan layar menyala dan jangan disentuh.
 5. Saat halaman checkout terbuka, klik berhenti dan panel menampilkan totalnya. Panel merah berarti harganya melewati batas: jangan beli. Periksa juga variannya, lalu tekan **Buat Pesanan** sendiri.
@@ -102,7 +102,7 @@ Setiap perubahan diuji otomatis dengan APK rilis di emulator Android 10, 14, dan
 | | Hasil |
 |---|---|
 | Jam server | ±3,2–4,3 ms menurut NTP. **Dari Shopee sendiri hanya bisa dipastikan ±0,1 detik** |
-| Klik pertama diterima dibanding jadwal, terhadap jam di atas (300 jadwal) | median 0,6–1,0 ms, p95 2,2–4,1 ms, p99 3,4–5,4 ms, terburuk 6,7 ms (22,1 ms di putaran lain) |
+| Klik pertama diterima dibanding jadwal, terhadap jam di atas (300 jadwal) | median 0,6–1,0 ms, p95 2,2–4,1 ms, p99 3,4–5,4 ms, terburuk 6,7 ms (22,1 ms di putaran lain; sistem yang baru menyala lebih buruk, lihat Batasannya) |
 | Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,0–30,2 / 40,0–40,1 / 50,0–50,1 ms |
 | Jeda 30 / 40 / 50 ms, p95 | 32,4–33,2 / 42,0–44,7 / 51,9–54,7 ms |
 | Jeda 30 / 40 / 50 ms, p99 | 36,0–37,1 / 44,8–49,0 / 55,2–61,1 ms |
@@ -136,7 +136,7 @@ Tiga baris tentang halaman dan tombol yang berubah juga dibandingkan langsung de
 | Ada ketukan yang dikirim saat lembar varian atau checkout sedang dibuka | di 241 percobaan | 0 |
 | Tombol berubah di halaman yang sama, "Buat Pesanan" tertekan | di 35 percobaan, semuanya Android 10 | 0 |
 
-Ketukan seperti itu hampir selalu masih mendarat di halaman lama. Di putaran lain, 1 dari 200 mendarat di halaman keamanan yang baru muncul.
+Ketukan seperti itu hampir selalu masih mendarat di halaman lama. Di putaran lain, 1 dari 200 mendarat di halaman keamanan yang baru muncul. Harganya: di Android 10, jeda di atas 100 ms naik dari 0,2% menjadi 0,7% dari semua jeda, dan rata-ratanya dari 41,0 menjadi 41,3 ms.
 
 Ulangi dengan membuka catatan proses di tab Actions.
 
@@ -144,6 +144,7 @@ Ulangi dengan membuka catatan proses di tab Actions.
 
 - Audit berjalan di emulator dengan aplikasi tiruan. Belum diuji di HP fisik atau di aplikasi Shopee yang sebenarnya.
 - Server Shopee hanya mengirim jam dalam detik bulat. Dari situ jamnya bisa dipastikan sampai kira-kira ±0,1 detik; ketelitian beberapa milidetik datang dari NTP, dengan anggapan server Shopee juga mengikuti jam standar.
+- HP yang baru dinyalakan belum bisa diandalkan. Dari 1.800 jadwal di Android 10, tiga klik pertama hilang dan penggantinya baru masuk 0,2–0,6 detik kemudian. Ketiganya terjadi sekitar dua menit setelah emulator menyala. Sesudah pemanasan, yang terburuk 18 ms. Jangan memulai ulang HP menjelang flash sale.
 - Presisi berlaku sampai klik diterima aplikasi. Setelah itu ada jaringan, antrean server, dan stok, jadi tidak ada jaminan dapat barang.
 - Satu ketukan masih mungkin mengenai "Buat Pesanan" kalau layar diperiksa tepat sebelum aplikasinya sempat memproses ketukan terakhir. Di emulator ini tidak terjadi dalam 864 percobaan dengan cara sekarang; di HP Anda belum diketahui. Ini berlaku juga untuk harga maksimum.
 - Total harga dibaca dari teks di layar. Kalau ada beberapa angka di baris total, yang terbesar dipakai. Kalau tidak terbaca, panel mengatakannya.

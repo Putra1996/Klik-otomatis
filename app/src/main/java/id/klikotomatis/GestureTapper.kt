@@ -30,11 +30,6 @@ class GestureTapper(
         .build()
 
     override fun tap(): TapResult {
-        val a = androidClock.now()
-        return tap0().also { jejak += Triple(a, androidClock.now(), it) }
-    }
-
-    private fun tap0(): TapResult {
         val now = target.spot
         if (now != spot) {
             spot = now
@@ -61,9 +56,7 @@ class GestureTapper(
         return if (completed) TapResult.COMPLETED else TapResult.CANCELLED
     }
 
-    companion object {
-        val jejak = java.util.concurrent.CopyOnWriteArrayList<Triple<Long, Long, TapResult>>() // SEMENTARA
-        var ke = 0
+    private companion object {
         /**
          * Ketukan sendiri selesai dalam belasan ms. Kabarnya lewat thread utama yang bisa tertahan, jadi
          * jangan biarkan itu menahan ketukan berikutnya lama-lama.
