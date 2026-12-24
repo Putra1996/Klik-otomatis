@@ -76,6 +76,7 @@ class PriceCheckTest {
         assertEquals("Pemeriksaan Keamanan", found("Shopee", "Pemeriksaan Keamanan"))
         assertNotNull(found("Jaringan bermasalah. Mohon ubah ke koneksi yang tersedia."))
         assertNotNull(found("Coba Lagi"))
+        assertEquals("Pemeriksaan Keamanan", found("Retry", "Jaringan bermasalah", "Pemeriksaan Keamanan"))
         assertNotNull(found("Log In"))
         assertNotNull(found("Geser untuk menyelesaikan puzzle"))
         // Halaman yang sedang dimuat dan halaman belanja biasa bukan penghalang.

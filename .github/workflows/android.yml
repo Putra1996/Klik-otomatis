@@ -70,8 +70,6 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
-        env:
-          UJI: id.klikotomatis.AuditTest#e4_hargaMaksimum,id.klikotomatis.AuditTest#e7_cekTeks,id.klikotomatis.AuditTest#e9_lembarTertutupLaluTerbukaLagi,id.klikotomatis.AuditTest#i0_setelanLama,id.klikotomatis.AuditTest#i1_mulaiMenungguHargaDanVarian,id.klikotomatis.AuditTest#i_tampilan,id.klikotomatis.AuditTest#k0_batasDibandingHargaSekarang,id.klikotomatis.AuditTest#k1_halamanPenghalang,id.klikotomatis.AuditTest#k2_checkoutLama,id.klikotomatis.AuditTest#k3_pesananTerlanjurDibuat
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
