@@ -428,6 +428,7 @@ class PrecisionTestActivity : Activity() {
         // Ketukan pembuka datang jauh sebelum jadwal dan bukan klik pertama.
         val main = if (target == null) received else received.filter { it > target - 250 * NANOS_PER_MS }
         val first = main.firstOrNull()?.let { t -> target?.let { (t - it) / 1e6 } }
+        android.util.Log.i("JEJAK", "terima t0=$target " + main.joinToString(" ") { "${(it - (target ?: 0)) / 1_000_000}" })
         val gaps = main.zipWithNext { a, b -> (b - a) / 1e6 }
         val s = series
         if (s != null) {

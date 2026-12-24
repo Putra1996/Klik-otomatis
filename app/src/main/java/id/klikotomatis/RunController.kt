@@ -227,6 +227,8 @@ class RunController(private val service: ClickerService) {
         watcher.start()
         val tapper = GestureTapper(service, target, settings.touchMs)
 
+        ScreenGuard.Companion.cara = GestureTapper.ke++ % 2
+        GestureTapper.jejak.clear()
         val result = ClickEngine(androidClock, waiter, tapper, signals, guard)
             .run(
                 RunPlan(
@@ -237,6 +239,8 @@ class RunController(private val service: ClickerService) {
                     openerAtNanos = settings.openerMs?.takeIf { !immediate }?.let { fireAt - it * NANOS_PER_MS },
                 ),
             )
+        android.util.Log.i("JEJAK", "kirim cara=${ScreenGuard.Companion.cara} t0=${fireAt + latency} lat=${latency / 1_000_000} " +
+            GestureTapper.jejak.joinToString(" ") { "${(it.first - fireAt) / 1_000_000}+${(it.second - it.first) / 1_000_000}${it.third.name[0]}${it.third.name[1]}" })
         val atCheckoutPage = result.reason == StopReason.CHECKED_OUT && settings.checkoutStage == CheckoutStage.PAGE_OPENED &&
             watcher.detail in settings.pageKeywords
         if (atCheckoutPage) watcher.waitForTotal(if (settings.priceLimit != null) 2_500 else 600)
