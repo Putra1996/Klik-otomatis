@@ -6,6 +6,8 @@ adb install -r -t "$1" && adb install -r -t "$2" || exit 1
 adb root >/dev/null; adb wait-for-device
 keys=$(adb shell getevent -pl 2>/dev/null | tr -d '\r' | awk '/^add device/{d=$NF} /KEY_VOLUMEDOWN/{print d; exit}')
 echo "::notice title=tombol volume::perangkat=$keys"
+# Tanpa dialog "isn't responding" dari aplikasi emulator. Setelannya baru dibaca saat konfigurasi berubah.
+adb shell "settings put global hide_error_dialogs 1; settings put system font_scale 1.1; sleep 2; settings put system font_scale 1.0"
 sleep 45 # biarkan sistem selesai menyala, supaya yang terukur aplikasinya
 adb logcat -c
 # Tekan tombol volume fisik saat uji memintanya.

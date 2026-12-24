@@ -74,8 +74,7 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     fun windowChanged(now: Long) {
         if (!strict) return
         pageChanged = true
-        // Kotak "memproses" yang muncul lalu hilang tidak boleh memperpendek jeda sesudah memesan.
-        holdUntil = if (orderNext) maxOf(holdUntil, now + SETTLE) else now + SETTLE
+        hold(now + SETTLE)
     }
 
     /** Tahan sejak sebelum ketukan pertama, misalnya selama tombolnya masih "Ingatkan Saya". */
@@ -84,7 +83,8 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     }
 
     fun hold(until: Long) {
-        holdUntil = until
+        // Kotak "memproses" yang muncul lalu hilang tidak boleh memperpendek jeda sesudah memesan.
+        holdUntil = if (orderNext) maxOf(holdUntil, until) else until
     }
 
     /**

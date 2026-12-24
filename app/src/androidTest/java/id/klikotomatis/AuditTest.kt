@@ -154,7 +154,17 @@ class AuditTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         try {
-            waitFor("layar uji") { node("Mulai uji", exact = true) }
+            waitFor("layar uji") {
+                // "Pixel Launcher isn't responding": launcher emulator yang macet setelah menyala, menutupi layar uji.
+                service.rootInActiveWindow?.takeIf { it.packageName == "android" }?.let {
+                    node("Wait", exact = true)?.run {
+                        audit("dialog sistem ditutup: ${it.findAccessibilityNodeInfosByText("responding").firstOrNull()?.text}")
+                        performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        Thread.sleep(500)
+                    }
+                }
+                node("Mulai uji", exact = true)
+            }
         } catch (e: AssertionError) {
             logWhatServiceSees("layar uji tidak terlihat", "Mulai uji")
             throw e

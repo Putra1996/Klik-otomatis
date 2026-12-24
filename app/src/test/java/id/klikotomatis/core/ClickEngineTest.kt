@@ -292,6 +292,10 @@ class ClickEngineTest {
         g.probeStarted(ms(410))
         g.probeEnded(clean = true)
         assertFalse(g.mayTap(ms(420)))
+        g.hold(ms(730)) // jendela aplikasi lain muncul sekejap
+        g.probeStarted(ms(740))
+        g.probeEnded(clean = true)
+        assertFalse(g.mayTap(ms(750)))
         assertFalse(g.mayTap(ms(1_609)))
         assertFalse(g.mayTap(ms(1_615)), "layar harus diperiksa lagi sesudah jeda")
         g.probeStarted(ms(1_620))
