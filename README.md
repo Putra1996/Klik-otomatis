@@ -25,7 +25,9 @@ Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah d
 
 Di HP Xiaomi, Oppo, Vivo, Realme, dan sejenisnya, izinkan juga mulai otomatis dan jalan di latar belakang lewat setelan bawaan HP.
 
-SHA-256 APK 1.1.0: `e6dd0d15deaf46f04f4964dad90117e71bf9cebee7448d0bcc9b97241d5a0546`
+SHA-256 APK 1.1.0-uji2: `ac4e6355a9c3f841549eb4c247748dd296e965d40ab4dae9acf2e95afdbe1e35`
+
+Ini masih versi 1.1.0 untuk diuji di HP, bukan rilis baru. Akhiran `-uji2` hanya supaya laporannya tidak tertukar dengan 1.1.0 yang lama. Bisa dipasang menimpa versi lama.
 
 Hash itu dicetak ulang di setiap proses Actions. APK dari kode yang sama selalu menghasilkan hash yang sama.
 
@@ -85,18 +87,23 @@ Setiap perubahan diuji otomatis dengan APK rilis di emulator Android 10, 14, dan
 
 | | Hasil |
 |---|---|
-| Jam server | ±1,6–3,0 ms menurut NTP. **Dari Shopee sendiri hanya bisa dipastikan ±0,1 detik** |
-| Klik pertama diterima dibanding jadwal, terhadap jam di atas (60 jadwal) | median 0,6–1,4 ms, p95 1,9–5,6 ms, terburuk 10,3 ms (22,1 ms di putaran lain) |
-| Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,1–31,2 / 40,0–40,1 / 50,0–50,6 ms |
-| Jeda 30 / 40 / 50 ms, p95 | 33,5–42,0 / 42,7–43,8 / 52,8–53,4 ms |
-| Klik terkirim yang hilang | 0 dari 1.001 |
+| Jam server | ±3,0–9,7 ms menurut NTP. **Dari Shopee sendiri hanya bisa dipastikan ±0,1 detik** |
+| Klik pertama diterima dibanding jadwal, terhadap jam di atas (300 jadwal) | median 1,0–1,3 ms, p95 2,9–4,6 ms, p99 4,1–6,3 ms, terburuk 8,6 ms (22,1 ms di putaran lain) |
+| Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,1–30,5 / 40,0–40,1 / 50,0 ms |
+| Jeda 30 / 40 / 50 ms, p95 | 33,6–34,6 / 41,9–43,1 / 53,8–55,6 ms |
+| Jeda 30 / 40 / 50 ms, p99 | 38,8–47,0 / 44,5–49,4 / 57,9–60,2 ms |
+| Klik terkirim yang hilang | 0 dari 9.842 |
 | Batas 15 klik | tepat 15 |
 | Alur beli tiruan (54 percobaan: tombol varian pindah, tetap, satu jendela, dengan ketukan pembuka) | selalu berhenti di checkout, 0 klik mengenai "Buat Pesanan" |
-| Tombol berubah di halaman yang sama (15 percobaan) | paling banyak 1 klik tambahan, terjadi 3 kali |
+| Lembar varian tertutup lalu terbuka lagi saat klik berjalan (15 percobaan) | ditahan paling lama 1,2 detik, lalu lanjut sampai checkout; 0 klik mengenai "Buat Pesanan" |
+| Dua tombol beli sekaligus (9 percobaan) | ditahan, lalu yang terdekat dipakai; 0 klik di tombol yang salah |
+| Tombol berubah di halaman yang sama (15 percobaan) | paling banyak 1 klik tambahan, terjadi 1 kali (3 kali di putaran lain) |
 | Sampai pesanan dibuat, total Rp1 di atas batas (9 percobaan) | 0 klik di "Buat Pesanan" |
-| Sampai pesanan dibuat, total pas di batas (9 percobaan) | selalu ditekan, tepat 1 klik |
-| "Ingatkan Saya" sampai 300 ms setelah jam mulai (9 percobaan) | 0 klik sebelum tombolnya berubah, klik pertama 19–58 ms sesudahnya |
-| Klik pertama setelah ketukan pembuka (15 percobaan) | median 1,3 ms, terburuk 32,3 ms (135,7 ms di putaran lain) |
+| Sampai pesanan dibuat, total pas di batas (18 percobaan) | selalu ditekan, tepat 1 klik |
+| "Ingatkan Saya" sampai 300 ms setelah jam mulai (9 percobaan) | 0 klik sebelum tombolnya berubah, klik pertama 26–71 ms sesudahnya |
+| Klik pertama setelah ketukan pembuka (15 percobaan) | median 1,4 ms, terburuk 12,9 ms (135,7 ms di putaran lain) |
+| Layar tidak terbaca saat klik berjalan | paling banyak 1 klik lagi, lalu "RUN GAGAL" setelah 1,0 detik |
+| Layanan dimatikan saat klik berjalan (9 percobaan) | berhenti, "RUN GAGAL" beserta alasannya di Riwayat |
 | Tombol volume, pindah aplikasi, halaman baru di aplikasi lain | berhenti |
 | Layanan dimatikan saat menunggu | notifikasi muncul; alarm cadangan setelah 30 detik |
 
