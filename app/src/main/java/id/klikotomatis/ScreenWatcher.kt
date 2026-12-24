@@ -214,7 +214,6 @@ class ScreenWatcher(
                 continue
             }
             val changes = windowChanges
-            var unsure = false
             guard.probeStarted(started)
             // Selalu diambil ulang: referensi lama tetap menjawab "bersih" walau halamannya sudah tertutup.
             val root = activeRoot()
@@ -270,15 +269,12 @@ class ScreenWatcher(
                     signals.requestStop(StopReason.PRICE_TOO_HIGH)
                     return
                 }
-                val sure = ScreenGuard.cara < 2 || androidClock.now() - started < 20 * NANOS_PER_MS || activeRoot()?.windowId == root.windowId
-                unsure = !sure
-                if (!sure) ragu++
-                guard.probeEnded(clean = hold == null && sure && changes == windowChanges, blocked = hold != null)
+                guard.probeEnded(clean = hold == null && changes == windowChanges, blocked = hold != null)
             }
             val took = androidClock.now() - started
             synchronized(probeTimes) { probeTimes += took }
             // Dibangunkan lebih awal oleh ketukan berikutnya atau halaman baru.
-            LockSupport.parkNanos(maxOf(if ((hold != null || unsure) && root != null) POLL_HELD else POLL, took))
+            LockSupport.parkNanos(maxOf(if (hold != null && root != null) POLL_HELD else POLL, took))
         }
     }
 
@@ -330,7 +326,6 @@ class ScreenWatcher(
     private fun overLimitFor(nanos: Long) = overLimitSince != 0L && androidClock.now() - overLimitSince >= nanos
 
     companion object {
-        @Volatile var ragu = 0 // SEMENTARA
         private const val POLL = 40 * NANOS_PER_MS
         private const val POLL_HELD = 12 * NANOS_PER_MS
         private const val OVER_LIMIT_CONFIRM = 1_000 * NANOS_PER_MS

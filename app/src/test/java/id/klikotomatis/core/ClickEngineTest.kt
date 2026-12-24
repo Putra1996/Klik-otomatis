@@ -35,7 +35,7 @@ class ClickEngineTest {
             park = { advance(it + if (oversleepMs == 0L) 0 else random.nextLong(0, ms(oversleepMs))) },
             relax = { advance(20_000) },
         )
-        var guard = ScreenGuard(strict = false, gapNanos = ms(40))
+        var guard = ScreenGuard(strict = false)
         val engine get() = ClickEngine(clock, waiter, {
             taps += now
             advance(ms(random.nextLong(tapMs.first, tapMs.last + 1)))
@@ -109,8 +109,8 @@ class ClickEngineTest {
     }
 
     /** Aplikasi tiruan: pemeriksaan layar dimulai setelah tiap ketukan dan makan waktu [probeMs]. */
-    private fun World.probing(probeMs: Long, gap: Long = 40, hitAt: Long = Long.MAX_VALUE) {
-        guard = ScreenGuard(strict = true, gapNanos = ms(gap))
+    private fun World.probing(probeMs: Long, hitAt: Long = Long.MAX_VALUE) {
+        guard = ScreenGuard(strict = true)
         guard.onTapDone = {
             val started = now
             guard.probeStarted(started)
@@ -128,11 +128,32 @@ class ClickEngineTest {
     }
 
     @Test
-    fun `aplikasi berat paling banyak melambatkan setengahnya`() {
+    fun `di aplikasi berat tiap ketukan menunggu jawaban layar`() {
         val w = World()
         w.probing(probeMs = 90)
         val r = w.run(gap = 40, duration = 3_000)
-        assertTrue(r.clicks in 37..60, "${r.clicks} klik")
+        assertTrue(r.clicks in 27..33, "${r.clicks} klik")
+        assertTrue(w.taps.zipWithNext { a, b -> b - a }.all { it >= ms(90) })
+    }
+
+    /** Terjadi di Android 14: aplikasi sibuk membuka halaman, dan satu ketukan lagi mendarat di halaman itu. */
+    @Test
+    fun `tidak ada ketukan selama aplikasi belum menjawab sesudah ketukan terakhir`() {
+        for (busy in listOf(30L, 60L, 119L, 121L, 400L)) {
+            val w = World()
+            w.probing(probeMs = 8)
+            val normal = w.guard.onTapDone
+            var opened = 0L
+            w.guard.onTapDone = {
+                if (w.taps.size == 5) {
+                    opened = w.now
+                    w.guard.probeStarted(opened)
+                    w.events[opened + ms(busy)] = { w.guard.probeEnded(clean = false, blocked = true) }
+                } else normal()
+            }
+            w.run(gap = 40, duration = 2_000)
+            assertEquals(5, w.taps.size, "sibuk $busy ms")
+        }
     }
 
     @Test
@@ -164,7 +185,7 @@ class ClickEngineTest {
     @Test
     fun `halaman baru yang tidak terbaca tidak pernah diketuk`() {
         val w = World()
-        w.guard = ScreenGuard(strict = true, gapNanos = ms(40)) // tidak ada pemeriksaan yang pernah berhasil
+        w.guard = ScreenGuard(strict = true) // tidak ada pemeriksaan yang pernah berhasil
         val at = w.now + ms(3_000 + 205)
         w.events[at] = { w.guard.windowChanged(at) }
         assertEquals(StopReason.DURATION, w.run(gap = 40, duration = 3_000).reason)
@@ -188,11 +209,13 @@ class ClickEngineTest {
     @Test
     fun `halaman yang macet tidak ditumpuki ketukan`() {
         val w = World()
+        w.probing(probeMs = 8)
+        val normal = w.guard.onTapDone
         val at = w.now + ms(3_000 + 205)
-        w.events[at] = { w.guard.probeStarted(at) }
-        w.events[at + ms(900)] = { w.guard.probeEnded(clean = true) }
+        w.events[at] = { w.guard.probeStarted(at); w.guard.onTapDone = {} }
+        w.events[at + ms(900)] = { w.guard.probeEnded(clean = true); w.guard.onTapDone = normal; normal() }
         w.run(gap = 40, duration = 2_000)
-        assertEquals(3, w.taps.count { it > at && it < at + ms(900) })
+        assertTrue(w.taps.count { it > at && it < at + ms(900) } <= 1)
         assertTrue(w.taps.any { it >= at + ms(900) })
     }
 
@@ -220,15 +243,15 @@ class ClickEngineTest {
         assertTrue(w.taps.first() in ready..ready + ms(2))
         assertEquals(StopReason.DURATION, r.reason)
         // Pemeriksaan yang gagal membaca layar tidak membuka blokir.
-        val g = ScreenGuard(strict = true, gapNanos = ms(40)).apply { block(); probeFailed() }
+        val g = ScreenGuard(strict = true).apply { block(); probeFailed() }
         assertTrue(!g.mayTap(ms(99_000)))
     }
 
     @Test
     fun `layar yang tidak terbaca menahan ketukan juga di halaman awal`() {
         val w = World()
-        w.guard = ScreenGuard(strict = true, gapNanos = ms(40))
-        val blind = w.now + ms(3_000 + 300)
+        w.probing(probeMs = 8)
+        val blind = w.now + ms(3_000 + 312) // di antara dua pemeriksaan
         w.events[blind] = { w.guard.probeFailed() }
         w.events[blind + ms(500)] = { w.guard.probeStarted(blind + ms(500)); w.guard.probeEnded(clean = true) }
         val r = w.run(gap = 40, duration = 1_500)
@@ -238,7 +261,7 @@ class ClickEngineTest {
         assertEquals(Refusal.UNREADABLE, r.longestHoldBy)
         assertTrue(r.longestHoldNanos in ms(450)..ms(501), "${r.longestHoldNanos / 1e6}")
         // Pengguna yang mematikan deteksi checkout memang memilih mengetuk tanpa membaca layar.
-        assertTrue(ScreenGuard(strict = false, gapNanos = ms(40)).apply { probeFailed() }.mayTap(ms(9_000)))
+        assertTrue(ScreenGuard(strict = false).apply { probeFailed() }.mayTap(ms(9_000)))
     }
 
     @Test
@@ -270,18 +293,21 @@ class ClickEngineTest {
 
     @Test
     fun `kalau Buat Pesanan boleh ditekan tiap ketukan menunggu pemeriksaan`() {
-        val usual = ScreenGuard(strict = true, gapNanos = ms(40)).apply { tapDone(0) }
-        val patient = ScreenGuard(strict = true, gapNanos = ms(40), patient = true).apply { tapDone(0) }
-        assertTrue(usual.mayTap(ms(500)))
-        assertFalse(patient.mayTap(ms(500)), "layar belum diperiksa sesudah ketukan terakhir")
-        patient.probeStarted(ms(510))
-        patient.probeEnded(clean = true)
-        assertTrue(patient.mayTap(ms(520)))
+        val usual = ScreenGuard(strict = true).apply { tapDone(0) }
+        val patient = ScreenGuard(strict = true, patient = true).apply { tapDone(0) }
+        for (g in listOf(usual, patient)) {
+            assertFalse(g.mayTap(ms(500)), "layar belum diperiksa sesudah ketukan terakhir")
+            g.probeStarted(ms(510))
+            g.probeEnded(clean = true)
+            assertTrue(g.mayTap(ms(520)))
+        }
+        assertTrue(usual.mayTap(ms(700)))
+        assertFalse(patient.mayTap(ms(700)), "pemeriksaannya sudah basi")
     }
 
     @Test
     fun `Buat Pesanan tidak ditekan dua kali beruntun`() {
-        val g = ScreenGuard(strict = true, gapNanos = ms(40), patient = true).apply { orderNext = true }
+        val g = ScreenGuard(strict = true, patient = true).apply { orderNext = true }
         assertTrue(g.mayTap(ms(100)))
         g.tapDone(ms(110))
         // Pemeriksaan sesudah ketukan bisa belum melihat "Pesanan Berhasil".
@@ -305,7 +331,7 @@ class ClickEngineTest {
 
     @Test
     fun `lembar varian yang sudah diperiksa diketuk tepat waktu walau ada pemeriksaan berjalan`() {
-        val g = ScreenGuard(strict = true, gapNanos = ms(40)).apply { quietFrom = ms(900) }
+        val g = ScreenGuard(strict = true).apply { quietFrom = ms(900) }
         g.tapDone(ms(200)) // ketukan pembuka
         g.probeStarted(ms(210))
         g.probeEnded(clean = true) // masih halaman produk
@@ -323,7 +349,7 @@ class ClickEngineTest {
 
     @Test
     fun `halaman baru menjelang waktu mulai tetap ditahan`() {
-        val g = ScreenGuard(strict = true, gapNanos = ms(40))
+        val g = ScreenGuard(strict = true)
         g.tapDone(ms(200))
         g.windowChanged(ms(300))
         g.probeStarted(ms(510))

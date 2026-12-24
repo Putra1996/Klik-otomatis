@@ -148,13 +148,12 @@ class AuditTest {
         root?.let { tree(it, 0) }
     }
 
-    private fun openTestScreen(scene: Scene? = null, sheetAfter: Int = 10, runs: Int = SERIES, extra: Int = 0) {
+    private fun openTestScreen(scene: Scene? = null, sheetAfter: Int = 10, runs: Int = SERIES) {
         inst.targetContext.startActivity(
             Intent(inst.targetContext, PrecisionTestActivity::class.java)
                 .putExtra(PrecisionTestActivity.EXTRA_SCENE, scene?.name)
                 .putExtra(PrecisionTestActivity.EXTRA_SHEET_AFTER, sheetAfter)
                 .putExtra(PrecisionTestActivity.EXTRA_RUNS, runs)
-                .putExtra("sibuk", extra)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         try {
@@ -293,6 +292,10 @@ class AuditTest {
 
     @Test
     fun e3_satuJendela() = assertNeverOrders("alur beli dalam satu jendela", Scene.INLINE, listOf(30, 40, 40, 50, 50))
+
+    /** Aplikasi sibuk 0-100 ms, lalu checkout langsung muncul dengan "Buat Pesanan" aktif di titik klik. */
+    @Test
+    fun e4_checkoutSeketika() = assertNeverOrders("checkout seketika sesudah aplikasi sibuk", Scene.INSTANT, listOf(40, 40, 40, 40, 30, 30, 50, 50))
 
     /** Kasus tersulit: tombolnya berubah seketika di halaman yang sama. */
     @Test
@@ -778,27 +781,18 @@ class AuditTest {
     /** Captcha atau gangguan jaringan muncul di tengah klik: berhenti dengan status gagal, tanpa diketuk. */
     @Test
     fun k1_halamanPenghalang() {
-        // SEMENTARA: percobaan
         openTestScreen(Scene.BLOCKED)
-        val rows = List(96) { i ->
-            id.klikotomatis.core.ScreenGuard.cara = i % 3
-            ScreenWatcher.ragu = 0
-            val r = runTest(base.copy(stopAfterMs = 10_000))
-            listOf(i % 3, listOf(0, 30, 60, 100)[i / 3 % 4], r.onWrong ?: -1, r.report.clicks, ScreenWatcher.ragu, r.report.longestHoldMs.toInt(), r.report.reason.ordinal)
+        val runs = List(8) { runTest(base.copy(stopAfterMs = 10_000)) }
+        val history = RunHistory(inst.targetContext).all().first()
+        audit("halaman pemeriksaan keamanan: ${runs.map { it.report.reason }.distinct()}, total klik ${runs.map { it.report.clicks }}, klik di halaman itu ${runs.map { it.onWrong }}, " +
+            "ditahan ${runs.map { it.report.longestHoldMs }} ms. Riwayat: ${history.replace('\n', ' ')}")
+        for (r in runs) {
+            assertEquals(StopReason.BLOCKED_PAGE, r.report.reason)
+            assertEquals(0, r.onWrong)
+            // Dihitung sejak ketukan berikutnya seharusnya terkirim, jadi bisa sedikit di bawah 800 ms.
+            assertTrue(r.report.longestHoldMs in 700..2_500, "ditahan ${r.report.longestHoldMs} ms")
         }
-        for (c in 0..2) for (f in listOf(0, 30, 60, 100)) {
-            val mine = rows.filter { it[0] == c && it[1] == f }
-            audit("cara $c macet $f: nyasar ${mine.map { it[2] }}, klik ${mine.map { it[3] }}, ragu ${mine.map { it[4] }}, tahan ${mine.map { it[5] }}, alasan ${mine.map { it[6] }.distinct()}")
-        }
-        for (busy in listOf(0, 8, 16, 25, 40)) {
-            openTestScreen(extra = busy)
-            for (k in 0 until 2) for (c in 0..2) {
-                id.klikotomatis.core.ScreenGuard.cara = c
-                ScreenWatcher.ragu = 0
-                val r = runTest(base.copy(stopAfterMs = 4_000))
-                audit("sibuk $busy cara $c: klik ${r.report.clicks}, diterima ${r.received}, rata-rata ${r.gap}, p95 ${r.gapP95}, terburuk ${r.gapMax}, periksa ${r.report.probeMs}, ragu ${ScreenWatcher.ragu}")
-            }
-        }
+        assertTrue("RUN GAGAL" in history && "Pemeriksaan Keamanan" in history)
     }
 
     /** Checkout yang baru muncul setelah 2,5 detik bukan penghalang: ditunggu, lalu total dibaca. */

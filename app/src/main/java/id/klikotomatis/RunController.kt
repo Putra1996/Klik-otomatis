@@ -198,7 +198,6 @@ class RunController(private val service: ClickerService) {
 
         val guard = ScreenGuard(
             strict = settings.stopOnCheckout,
-            gapNanos = settings.gapMs * NANOS_PER_MS,
             patient = settings.checkoutStage == CheckoutStage.ORDER_PLACED,
         )
         val original = Spot(point.x, point.y)

@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -59,8 +60,11 @@ class PrecisionTestActivity : Activity() {
         /** Dua tombol "Beli Sekarang" di lembar varian. Yang lebih jauh dari titik klik tidak berfungsi. */
         TWO_BUTTONS,
 
-        /** Bukan lembar varian yang terbuka, tapi halaman pemeriksaan keamanan. */
+        /** Bukan lembar varian yang terbuka, tapi halaman pemeriksaan keamanan. Aplikasinya sempat sibuk dulu. */
         BLOCKED,
+
+        /** Aplikasinya sibuk, lalu halaman checkout langsung muncul dengan "Buat Pesanan" yang aktif. */
+        INSTANT,
 
         /** Halaman checkout lama dimuat. */
         SLOW,
@@ -95,6 +99,9 @@ class PrecisionTestActivity : Activity() {
     private var orderClicks = 0
     private var reminderClicks = 0
     private var checkoutShown = false
+
+    /** Jumlah uji sejak layar ini dibuka. */
+    private var runs = 0
 
     private val scene: Scene?
         get() = intent.getStringExtra(EXTRA_SCENE)?.let { Scene.valueOf(it) } ?: Scene.MOVED.takeIf { flowSwitch.isChecked }
@@ -259,12 +266,15 @@ class PrecisionTestActivity : Activity() {
                 }
             }
             else -> if (++productClicks % sheetAfter == 0 && dialogs.isEmpty() && layers.isEmpty()) {
-                if (scene == Scene.BLOCKED) {
-                    Thread.sleep(listOf(0L, 30L, 60L, 100L)[(putaran - 1) / 3 % 4]) // SEMENTARA
-                    openBlocker()
-                } else openSheet()
+                beBusy()
+                if (scene == Scene.BLOCKED) openBlocker() else openSheet()
             }
         }
+    }
+
+    /** Aplikasi asli menyiapkan halaman baru dulu, dan selama itu tidak menjawab apa pun. */
+    private fun beBusy() {
+        if (scene == Scene.BLOCKED || scene == Scene.INSTANT) SystemClock.sleep(BUSY_MS[runs % BUSY_MS.size])
     }
 
     private fun onOrderClick() {
@@ -276,7 +286,7 @@ class PrecisionTestActivity : Activity() {
         sheetClicks = 0
         val button = pad {
             sheetClicks++
-            if (closeEarly && sheetClicks == CLOSE_AFTER) closePages() else if (sheetClicks == SHEET_CLICKS) openCheckout()
+            if (closeEarly && sheetClicks == CLOSE_AFTER) closePages() else if (sheetClicks == SHEET_CLICKS) { beBusy(); openCheckout() }
         }
         button.become("Beli Sekarang", R.color.accent)
         val lift = if (scene == Scene.SAME_SPOT || scene == Scene.PRODUCT) 0 else ui.dp(190)
@@ -313,6 +323,11 @@ class PrecisionTestActivity : Activity() {
             addView(title)
             addView(ui.space(16))
             addView(total, full())
+        }
+        if (scene == Scene.INSTANT) {
+            checkoutShown = true
+            openPage(ui.color(R.color.bg), button, 0, content)
+            return
         }
         button.visibility = View.INVISIBLE
         total.visibility = View.INVISIBLE
@@ -363,18 +378,9 @@ class PrecisionTestActivity : Activity() {
 
     // ---- Menjalankan uji ----
 
-    private var putaran = 0 // SEMENTARA
     private fun runTest() {
         reset()
-        putaran++
-        if (putaran == 1) intent.getIntExtra("sibuk", 0).takeIf { it > 0 }?.let { ms ->
-            pad.post(object : Runnable {
-                override fun run() {
-                    Thread.sleep(ms.toLong())
-                    pad.postDelayed(this, 8)
-                }
-            })
-        }
+        runs++
         runButton.isEnabled = false
         if (series == null) seriesButton.isEnabled = false
         copyButton.visibility = View.GONE
@@ -511,6 +517,7 @@ class PrecisionTestActivity : Activity() {
         private const val CLOSE_AFTER = 4
         private const val SWAP_AFTER = 20
         private const val CHECKOUT_LOAD_MS = 700L
+        private val BUSY_MS = longArrayOf(100, 0, 30, 60)
         private const val SLOW_LOAD_MS = 2_500L
         private const val LATE_ORDER_MS = 600L
         private const val SALE_LATE_MS = 300L

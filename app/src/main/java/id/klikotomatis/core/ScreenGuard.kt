@@ -8,17 +8,14 @@ enum class Refusal { NO_TARGET, UNREADABLE, PAGE_SETTLING, APP_STALLED, NOT_CHEC
  *
  * Bahayanya: "Beli Sekarang" dan "Buat Pesanan" bisa berada di titik yang sama. Karena itu dalam mode
  * [strict] ketukan dan pemeriksaan berjalan bergantian: ketukan berikutnya baru dikirim setelah layar
- * diperiksa ulang *sesudah* ketukan sebelumnya. Di halaman awal penantian ini dibatasi supaya aplikasi
- * yang lambat tidak mematikan kecepatan. Setelah halaman berpindah tidak ada batasnya, dan yang berlaku
- * hanya pemeriksaan baru yang dimulai setelah isinya sempat muncul: lebih baik berhenti mengetuk daripada
- * mengetuk halaman yang belum terbaca.
+ * diperiksa ulang *sesudah* ketukan sebelumnya. Penantian ini tidak dibatasi waktu. Aplikasi yang lama
+ * menjawab mungkin sedang membuka halaman baru, dan ketukan yang dikirim saat itu bisa mendarat di sana.
+ * Setelah halaman berpindah, yang berlaku hanya pemeriksaan baru yang dimulai setelah isinya sempat muncul.
  *
- * @param patient halaman awal pun tidak dibatasi. Dipakai saat "Buat Pesanan" boleh ditekan, supaya harganya
- * selalu diperiksa lebih dulu.
+ * @param patient pemeriksaan sebelum jeda atau yang sudah basi tidak berlaku di halaman awal juga. Dipakai saat
+ * "Buat Pesanan" boleh ditekan.
  */
-class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Boolean = false) {
-    private val usualWait = minOf(gapNanos, 50 * NANOS_PER_MS)
-
+class ScreenGuard(val strict: Boolean, private val patient: Boolean = false) {
     @Volatile private var lastTapEnd = NEVER
     @Volatile private var cleanProbeStart = NEVER
     @Volatile private var probeSince = NEVER
@@ -112,16 +109,11 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
         val tapEnd = lastTapEnd
         if (!strict || tapEnd == NEVER) return null
         val clean = cleanProbeStart
-        val checked = if (pageChanged || patient) {
-            clean >= tapEnd && clean >= holdUntil && now - clean <= FRESH
-        } else {
-            clean >= tapEnd || now - tapEnd >= if (cara == 0) usualWait else STALL
-        }
-        return if (checked) null else Refusal.NOT_CHECKED_YET
+        val stillValid = !pageChanged && !patient || clean >= holdUntil && now - clean <= FRESH
+        return if (clean >= tapEnd && stillValid) null else Refusal.NOT_CHECKED_YET
     }
 
-    companion object {
-        @Volatile var cara = 0 // SEMENTARA
+    private companion object {
         const val NEVER = Long.MIN_VALUE
         const val SETTLE = 200 * NANOS_PER_MS
         const val ORDER_PAUSE = 1_500 * NANOS_PER_MS
