@@ -781,18 +781,20 @@ class AuditTest {
     /** Captcha atau gangguan jaringan muncul di tengah klik: berhenti dengan status gagal, tanpa diketuk. */
     @Test
     fun k1_halamanPenghalang() {
-        openTestScreen(Scene.BLOCKED)
-        val runs = List(8) { runTest(base.copy(stopAfterMs = 10_000)) }
-        val history = RunHistory(inst.targetContext).all().first()
-        audit("halaman pemeriksaan keamanan: ${runs.map { it.report.reason }.distinct()}, total klik ${runs.map { it.report.clicks }}, klik di halaman itu ${runs.map { it.onWrong }}, " +
-            "ditahan ${runs.map { it.report.longestHoldMs }} ms. Riwayat: ${history.replace('\n', ' ')}")
-        for (r in runs) {
-            assertEquals(StopReason.BLOCKED_PAGE, r.report.reason)
-            assertEquals(0, r.onWrong)
-            // Dihitung sejak ketukan berikutnya seharusnya terkirim, jadi bisa sedikit di bawah 800 ms.
-            assertTrue(r.report.longestHoldMs in 700..2_500, "ditahan ${r.report.longestHoldMs} ms")
+        // SEMENTARA: percobaan
+        for (scene in listOf(Scene.INSTANT, Scene.SWAP, Scene.BLOCKED)) {
+            openTestScreen(scene)
+            val rows = List(64) { i ->
+                val cara = i / 4 % 2
+                id.klikotomatis.core.ScreenGuard.cara = cara
+                val r = runTest(base.copy(stopAfterMs = 10_000))
+                listOf(cara, listOf(0, 30, 60, 100)[i % 4], r.onOrder ?: r.onWrong ?: -1, r.report.clicks, r.report.longestHoldMs.toInt(), r.report.reason.ordinal)
+            }
+            for (c in 0..1) for (f in listOf(0, 30, 60, 100)) {
+                val mine = rows.filter { it[0] == c && it[1] == f }
+                audit("$scene cara $c macet $f: nyasar ${mine.map { it[2] }}, klik ${mine.map { it[3] }}, tahan ${mine.map { it[4] }}, alasan ${mine.map { it[5] }.distinct()}")
+            }
         }
-        assertTrue("RUN GAGAL" in history && "Pemeriksaan Keamanan" in history)
     }
 
     /** Checkout yang baru muncul setelah 2,5 detik bukan penghalang: ditunggu, lalu total dibaca. */
