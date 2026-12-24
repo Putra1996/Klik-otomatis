@@ -2,7 +2,7 @@
 
 Aplikasi Android untuk mengetuk satu tombol secara otomatis pada waktu yang ditentukan sampai milidetik, mengikuti jam server Shopee. Tanpa iklan, tanpa akun, tanpa pelacakan. Android 8.0 ke atas.
 
-Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah dan bukan fork Klick'r. Komponen pihak ketiga ada di [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah dan bukan fork Klick'r. © 2026 Pura Hutama Putra, lihat [LICENSE](LICENSE). Komponen pihak ketiga ada di [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Fitur
 
@@ -11,7 +11,7 @@ Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah d
 - **Kecepatan klik** 20–1000 ms. Pilihan cepat 30, 40, 50, dan 100 ms.
 - **Berhenti otomatis** di aturan yang terpenuhi lebih dulu: durasi, jumlah klik, atau produk ter-checkout.
 - **Mengikuti tombol beli** kalau letaknya pindah di lembar pilihan varian.
-- **Penjaga harga**, menyala sejak awal: total di halaman checkout dibaca dan dibandingkan dengan batas Anda. **Mulai** menolak jalan sampai batasnya diisi.
+- **Penjaga harga**, menyala sejak awal: total di halaman checkout dibaca dan dibandingkan dengan batas Anda. **Mulai** menolak jalan sampai batasnya diisi, dan batas yang tidak di bawah harga sekarang tidak disimpan.
 - **Rem lain**: tombol STOP, tombol volume (hanya saat klik berjalan), menyentuh layar, pindah aplikasi, layar mati, dan batas pengaman 30 detik.
 - **Pengawas**: notifikasi berbunyi kalau Android menghentikan layanan saat jadwal terpasang. Run yang terputus dicatat "RUN GAGAL" di Riwayat beserta alasannya.
 - **Uji presisi** di HP sendiri, sekali atau 20 kali, termasuk tiruan alur beli sampai halaman checkout.
@@ -25,11 +25,15 @@ Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah d
 
 Di HP Xiaomi, Oppo, Vivo, Realme, dan sejenisnya, izinkan juga mulai otomatis dan jalan di latar belakang lewat setelan bawaan HP.
 
-SHA-256 APK 1.1.0-uji2: `ac4e6355a9c3f841549eb4c247748dd296e965d40ab4dae9acf2e95afdbe1e35`
+| Versi | Kode versi | Commit | SHA-256 APK |
+|---|---|---|---|
+| **1.1.0-uji3** | 102 | `1211135` | `d46c31f1454eabb9fcc2ca4636187073bccae00f473de4dc6835c4b50ceba88f` |
+| 1.1.0-uji2 | 2 | `66fc837` | `ac4e6355a9c3f841549eb4c247748dd296e965d40ab4dae9acf2e95afdbe1e35` |
+| 1.1.0 | 2 | `d61411e` | `e6dd0d15deaf46f04f4964dad90117e71bf9cebee7448d0bcc9b97241d5a0546` |
 
-Ini masih versi 1.1.0 untuk diuji di HP, bukan rilis baru. Akhiran `-uji2` hanya supaya laporannya tidak tertukar dengan 1.1.0 yang lama. Bisa dipasang menimpa versi lama.
+Kartu **Tentang** di bagian bawah layar utama menampilkan versi, kode versi, dan SHA-256 APK yang benar-benar terpasang. Cocokkan dengan tabel ini. Versi baru bisa dipasang menimpa versi lama.
 
-Hash itu dicetak ulang di setiap proses Actions. APK dari kode yang sama selalu menghasilkan hash yang sama.
+Hash itu dicetak ulang di setiap proses Actions. APK dari kode yang sama selalu menghasilkan hash yang sama, jadi commit yang hanya mengubah README tidak mengubah hash.
 
 ## Urutan uji sebelum flash sale sungguhan
 
@@ -40,7 +44,7 @@ Belum satu pun langkah ini pernah dijalankan di HP fisik. Jangan pakai untuk bar
 3. **Penjaga harga.** Isi batas *di bawah* total barang murah berharga normal, lalu jalankan. Klik harus berhenti di halaman checkout dan panel harus merah.
 4. **Kondisi ragu.** Saat klik berjalan di produk bervarian, tutup lembar varian lalu buka lagi. Klik harus ditahan lalu lanjut. Menyentuh layar bisa menghentikan klik; kalau begitu, pakai sakelar **Tiru alur beli** di layar uji.
 5. **Layanan mati.** Saat klik berjalan, matikan layanan aksesibilitas. Klik harus berhenti dan Riwayat harus menulis "RUN GAGAL" dengan alasannya.
-6. **Salin hasil** dan **Salin laporan**, lalu simpan. Isinya median, p95, p99, nilai terburuk, model HP, dan versi Android.
+6. **Salin hasil** dan **Salin laporan**, lalu simpan. Isinya median, p95, p99, nilai terburuk, model HP, versi Android, hash APK, dan hasil **Cek teks** terakhir, juga kalau hasilnya "tidak terbaca".
 7. Coba satu barang flash sale murah. Untuk barang bervarian, lihat apakah ketukan pembuka hanya membuka lembar varian, bukan langsung checkout.
 8. Baru barang yang benar-benar diincar.
 
@@ -59,7 +63,15 @@ Belum satu pun langkah ini pernah dijalankan di HP fisik. Jangan pakai untuk bar
 
 ### Mengisi harga maksimum
 
-Isi **harga flash sale ditambah ongkir dan biaya layanan**, bukan harga yang tampil sekarang. Sebelum sesi mulai yang tampil masih harga normal, jadi batas "harga sekarang + 5%" justru meloloskan harga normal. Cara memeriksanya: **Cek teks** di halaman checkout sebelum sesi harus menulis "ditolak batas", bukan "LOLOS batas".
+Isi **harga flash sale ditambah ongkir dan biaya layanan**, bukan harga yang tampil sekarang. Sebelum sesi mulai yang tampil masih harga normal, jadi batas "harga sekarang + 5%" justru meloloskan harga normal.
+
+Aplikasi bisa memeriksanya untuk Anda. Di Shopee, seret penanda lalu ketuk **Cek teks**:
+
+- **Di daftar flash sale**, penanda di tombol "Ingatkan Saya": harga sesi terbaca, dan tombol **Isi harga sesi** muncul di bawah kolom harga. Tambahkan sendiri ongkirnya. Kalau Shopee menyamarkan harganya (misalnya "Rp?9.000"), panel menulis "disamarkan".
+- **Di halaman produk**, penanda di tombol beli: harga sekarang terbaca dan tampil di bawah kolom harga. Batas yang sama atau lebih tinggi tidak disimpan.
+- **Di halaman checkout**, tanpa memesan: total pada harga normal terbaca dan menggantikan harga produk sebagai pembanding. Ini yang paling tepat, karena batasnya juga berlaku untuk total. Perlu kalau diskonnya lebih kecil daripada ongkir.
+
+**Mulai** membaca harga di halaman produk sekali lagi. Kalau batasnya tidak di bawah harga itu, Anda diminta mengetuk Mulai sekali lagi untuk memastikan. Di mode Pesanan dibuat, Mulai menolak. Bacaan berlaku dua jam; ketuk **Produk lain** untuk menghapusnya.
 
 ### Ketukan pembuka
 
@@ -76,7 +88,9 @@ Setelan lama disesuaikan sekali: penjaga harga dinyalakan, dan jadwal seperti `1
 - Layar diperiksa di antara dua ketukan, dan klik berhenti begitu kata kunci checkout terlihat.
 - Di halaman baru, ketukan hanya dilanjutkan kalau tombol beli terlihat. Halaman yang masih memuat tidak diketuk.
 - Titik klik dipindah ke tombol beli baru yang selebar minimal 30% layar. Kalau ada beberapa, klik ditahan 400 ms, lalu yang terdekat dengan target terakhir dipakai dan dicatat di Riwayat. Di mode Pesanan dibuat pilihan seperti ini tidak ditebak.
-- Kalau tidak ada tombol beli sama sekali, klik ditahan sampai tombolnya muncul. Penahanan ini sengaja tanpa batas waktu: saat dicoba melanjutkan setelah 400 ms, 15 dari 36 run di emulator menekan "Buat Pesanan" tanpa izin. Panel menampilkan lamanya dan alasannya, jadi Anda bisa mengambil alih.
+- Kalau tidak ada tombol beli sama sekali, klik ditahan sampai tombolnya muncul, paling lama sampai batas durasi (bawaan 5 detik), lalu dicatat "RUN GAGAL". Saat dicoba melanjutkan setelah 400 ms, 15 dari 36 run di emulator menekan "Buat Pesanan" tanpa izin.
+- Kalau setelah 0,8 detik layar menampilkan captcha, halaman masuk, atau gangguan jaringan, run langsung dihentikan sebagai "RUN GAGAL" dengan tulisan yang terlihat. Halaman lain tidak dihentikan secepat itu, karena checkout yang lambat dimuat juga belum punya tombol.
+- Setelah klik berhenti di checkout, layar masih dipantau 5 detik. Kalau pesanan ternyata jadi dan totalnya melewati batas atau tidak terbaca, spanduk merah "PESANAN SUDAH DIBUAT — CEK HARGA" muncul di panel, layar utama, dan Riwayat.
 - Kalau layarnya tidak bisa dibaca, klik ditahan sejak pembacaan pertama yang gagal. Setelah tiga kali berturut-turut selama satu detik, run dihentikan dan ditandai gagal.
 
 Mode **Halaman checkout terbuka** (bawaan) tidak pernah sengaja menekan "Buat Pesanan": itu bagian Anda. Mode **Pesanan dibuat** terus mengetuk sampai pesanan jadi, termasuk menekan "Buat Pesanan". Mode ini wajib memakai harga maksimum: "Buat Pesanan" hanya ditekan kalau totalnya terbaca dan tidak melewati batas.
@@ -87,21 +101,26 @@ Setiap perubahan diuji otomatis dengan APK rilis di emulator Android 10, 14, dan
 
 | | Hasil |
 |---|---|
-| Jam server | ±3,0–9,7 ms menurut NTP. **Dari Shopee sendiri hanya bisa dipastikan ±0,1 detik** |
-| Klik pertama diterima dibanding jadwal, terhadap jam di atas (300 jadwal) | median 1,0–1,3 ms, p95 2,9–4,6 ms, p99 4,1–6,3 ms, terburuk 8,6 ms (22,1 ms di putaran lain) |
-| Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,1–30,5 / 40,0–40,1 / 50,0 ms |
-| Jeda 30 / 40 / 50 ms, p95 | 33,6–34,6 / 41,9–43,1 / 53,8–55,6 ms |
-| Jeda 30 / 40 / 50 ms, p99 | 38,8–47,0 / 44,5–49,4 / 57,9–60,2 ms |
-| Klik terkirim yang hilang | 0 dari 9.842 |
+| Jam server | ±1,9–8,9 ms menurut NTP. **Dari Shopee sendiri hanya bisa dipastikan ±0,1 detik** |
+| Klik pertama diterima dibanding jadwal, terhadap jam di atas (300 jadwal) | median 0,8–1,2 ms, p95 2,3–3,5 ms, p99 3,4–4,7 ms, terburuk 6,1 ms (22,1 ms di putaran lain) |
+| Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,0–30,5 / 40,0–40,1 / 50,0–50,1 ms |
+| Jeda 30 / 40 / 50 ms, p95 | 32,8–35,7 / 41,8–48,0 / 52,0–54,9 ms |
+| Jeda 30 / 40 / 50 ms, p99 | 35,4–41,3 / 44,2–53,4 / 54,9–58,3 ms |
+| Jeda terlama dalam 100 jadwal | 74–78 ms di Android 14 dan 16; satu kali 338 ms di Android 10 |
+| Klik terkirim yang hilang | 1 dari 9.846 |
 | Batas 15 klik | tepat 15 |
 | Alur beli tiruan (54 percobaan: tombol varian pindah, tetap, satu jendela, dengan ketukan pembuka) | selalu berhenti di checkout, 0 klik mengenai "Buat Pesanan" |
-| Lembar varian tertutup lalu terbuka lagi saat klik berjalan (15 percobaan) | ditahan paling lama 1,2 detik, lalu lanjut sampai checkout; 0 klik mengenai "Buat Pesanan" |
+| Lembar varian tertutup lalu terbuka lagi saat klik berjalan (15 percobaan) | ditahan paling lama 0,8 detik (1,2 detik di putaran lain), lalu lanjut sampai checkout; 0 klik mengenai "Buat Pesanan" |
 | Dua tombol beli sekaligus (9 percobaan) | ditahan, lalu yang terdekat dipakai; 0 klik di tombol yang salah |
+| Halaman "Pemeriksaan Keamanan" muncul saat klik berjalan (9 percobaan) | 0 klik di halaman itu, "RUN GAGAL" setelah 0,8–1,0 detik |
+| Checkout yang baru muncul setelah 2,5 detik (9 percobaan) | ditunggu, total terbaca, 0 klik mengenai "Buat Pesanan" |
 | Tombol berubah di halaman yang sama (15 percobaan) | paling banyak 1 klik tambahan, terjadi 1 kali (3 kali di putaran lain) |
+| Pesanan jadi 0,6 detik setelah klik berhenti, total di atas batas (3 percobaan) | spanduk merah di panel, layar utama, dan Riwayat |
+| Batas Rp95.000 untuk barang Rp90.000 dengan total normal Rp99.000 (3 percobaan) | tidak disimpan; diterima setelah total checkout terbaca |
 | Sampai pesanan dibuat, total Rp1 di atas batas (9 percobaan) | 0 klik di "Buat Pesanan" |
 | Sampai pesanan dibuat, total pas di batas (18 percobaan) | selalu ditekan, tepat 1 klik |
-| "Ingatkan Saya" sampai 300 ms setelah jam mulai (9 percobaan) | 0 klik sebelum tombolnya berubah, klik pertama 26–71 ms sesudahnya |
-| Klik pertama setelah ketukan pembuka (15 percobaan) | median 1,4 ms, terburuk 12,9 ms (135,7 ms di putaran lain) |
+| "Ingatkan Saya" sampai 300 ms setelah jam mulai (9 percobaan) | 0 klik sebelum tombolnya berubah, klik pertama 21–79 ms sesudahnya |
+| Klik pertama setelah ketukan pembuka (15 percobaan) | median 1,7 ms, terburuk 26,1 ms (135,7 ms di putaran lain) |
 | Layar tidak terbaca saat klik berjalan | paling banyak 1 klik lagi, lalu "RUN GAGAL" setelah 1,0 detik |
 | Layanan dimatikan saat klik berjalan (9 percobaan) | berhenti, "RUN GAGAL" beserta alasannya di Riwayat |
 | Tombol volume, pindah aplikasi, halaman baru di aplikasi lain | berhenti |
@@ -118,7 +137,9 @@ Ulangi dengan membuka catatan proses di tab Actions.
 - Total harga dibaca dari teks di layar. Kalau ada beberapa angka di baris total, yang terbesar dipakai. Kalau tidak terbaca, panel mengatakannya.
 - Sejak Android 14 aplikasi bisa menyembunyikan tombol sensitif dari layanan aksesibilitas. Kalau Shopee melakukannya, checkout tidak terdeteksi: klik tetap ditahan di halaman baru, tapi baru berakhir di batas durasi.
 - Pengawas tidak bisa memberi tahu kalau HP menutup paksa aplikasi (force stop), karena Android ikut menghapus alarmnya. Peringatannya baru muncul saat layanan hidup lagi.
-- Captcha dan pembatasan akun tidak ditangani. Periksa aturan Shopee tentang alat otomatis sebelum memakainya.
+- Captcha, halaman masuk, dan gangguan jaringan hanya dikenali dari tulisannya, dan tulisan itu belum dicocokkan dengan aplikasi Shopee yang sekarang. Aplikasi ini berhenti di sana; menyelesaikannya tetap tugas Anda.
+- Harga produk dan harga sesi dibaca dengan tebakan (teks harga terbesar di halaman, dan harga terkecil di kartu). Bandingkan dengan yang Anda lihat sebelum memakainya.
+- Pembatasan akun tidak ditangani. Periksa aturan Shopee tentang alat otomatis sebelum memakainya.
 
 ## Mengembangkan
 
