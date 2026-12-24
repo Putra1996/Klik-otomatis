@@ -110,12 +110,10 @@ class ScreenGuard(val strict: Boolean, private val patient: Boolean = false) {
         if (!strict || tapEnd == NEVER) return null
         val clean = cleanProbeStart
         val stillValid = !pageChanged && !patient || clean >= holdUntil && now - clean <= FRESH
-        if (cara == 0 && !pageChanged && !patient) return if (clean >= tapEnd || now - tapEnd >= 40 * NANOS_PER_MS) null else Refusal.NOT_CHECKED_YET
         return if (clean >= tapEnd && stillValid) null else Refusal.NOT_CHECKED_YET
     }
 
-    companion object {
-        @Volatile var cara = 1 // SEMENTARA
+    private companion object {
         const val NEVER = Long.MIN_VALUE
         const val SETTLE = 200 * NANOS_PER_MS
         const val ORDER_PAUSE = 1_500 * NANOS_PER_MS
