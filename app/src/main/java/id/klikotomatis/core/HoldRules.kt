@@ -33,6 +33,9 @@ class HoldTimer {
     companion object {
         /** Setelah selama ini, keraguan di antara beberapa tombol beli diputuskan. */
         const val DECIDE_AFTER = 400 * NANOS_PER_MS
+
+        /** Setelah selama ini tanpa tombol beli, layar diperiksa: apakah ini captcha, halaman masuk, atau gangguan? */
+        const val BLOCKED_AFTER = 800 * NANOS_PER_MS
     }
 }
 

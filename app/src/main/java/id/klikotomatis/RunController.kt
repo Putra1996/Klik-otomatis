@@ -148,8 +148,9 @@ class RunController(private val service: ClickerService) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
         val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "klikotomatis:run")
         wakeLock.acquire(24 * 60 * 60 * 1000L)
+        var seenBy: ScreenWatcher? = null
         val report = try {
-            perform(settings, point, immediate, title)
+            perform(settings, point, immediate, title).also { seenBy = watcher }
         } finally {
             watcher?.stop()
             watcher = null
@@ -168,6 +169,16 @@ class RunController(private val service: ClickerService) {
             service.panel.showMarker()
             onFinished(report)
         }
+        if (report.atCheckoutPage && !report.ordered) seenBy?.let { followUp(it, report, record) }
+    }
+
+    /** Hasilnya sudah tampil; ini hanya memastikan ketukan terakhir tidak terlanjur membuat pesanan. */
+    private fun followUp(watcher: ScreenWatcher, report: RunReport, record: Boolean) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
+        if (!watcher.waitForOrder(ORDER_WATCH_MS) { lastReport === report }) return
+        val updated = report.copy(ordered = true)
+        if (record) RunHistory(service).replace(report, updated)
+        main.post { if (lastReport === report) lastReport = updated }
     }
 
     private fun perform(settings: ClickSettings, point: PointF, immediate: Boolean, title: String): RunReport {
@@ -250,6 +261,7 @@ class RunController(private val service: ClickerService) {
             guessed = watcher.guessed != null,
             unreadableMs = watcher.unreadableMs,
             atCheckoutPage = atCheckoutPage,
+            ordered = result.reason == StopReason.CHECKED_OUT && watcher.detail in settings.orderKeywords,
             firstClickErrorMs = if (immediate) null else result.firstDispatchNanos?.let { (it - fireAt) / 1e6 },
             averageGapMs = result.averageGapNanos?.let { it / 1e6 },
             latencyMs = latency / 1e6,
@@ -335,6 +347,7 @@ class RunController(private val service: ClickerService) {
     companion object {
         private const val LOCK_BEFORE = 4_500 * NANOS_PER_MS
         private const val MIN_LEAD = 6 * NANOS_PER_SEC
+        private const val ORDER_WATCH_MS = 5_000L
         private const val LATENCY_TAPS = 8
         private const val MAX_LATENCY = 150 * NANOS_PER_MS
     }

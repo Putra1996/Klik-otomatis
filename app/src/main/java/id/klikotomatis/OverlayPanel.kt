@@ -17,9 +17,12 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import id.klikotomatis.RunController.Phase
+import id.klikotomatis.core.CheckoutRules
+import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickSettings
 import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.PriceRules
@@ -51,6 +54,9 @@ class OverlayPanel(private val service: ClickerService) {
     internal val statusText: String get() = status.text.toString()
     private var alarmShown = false
 
+    /** Peringatan harga yang sudah dijawab dengan mengetuk Mulai sekali lagi. */
+    private var confirmed: String? = null
+
     /** Batas harga dan varian dari jadwal yang sedang terpasang. */
     private var armedProduct = ""
 
@@ -69,7 +75,7 @@ class OverlayPanel(private val service: ClickerService) {
     private var latencyTest = false
 
     private val clock = ui.digits("--:--:--.---", 22f, ui.color(R.color.panel_ink))
-    private val status = ui.text("", 13f, ui.color(R.color.panel_muted)).apply { maxLines = 6 }
+    private val status = ui.text("", 13f, ui.color(R.color.panel_muted)).apply { maxLines = 8 }
     private val header = ui.row()
     internal val startButton = panelButton("Mulai", R.color.panel_accent) { start(immediate = false) }
     private val nowButton = panelButton("Langsung", R.color.panel_button) { start(immediate = true) }
@@ -278,10 +284,10 @@ class OverlayPanel(private val service: ClickerService) {
         return true
     }
 
-    /** @return titik di panel yang aman diketuk, atau null kalau panel tidak tampil. */
     /** Panel yang baru dipasang belum menerima sentuhan; ketukan akan tembus ke aplikasi di bawahnya. */
     val readyForTouchAt: Long get() = shownAt + TOUCH_READY
 
+    /** @return titik di panel yang aman diketuk, atau null kalau panel tidak tampil. */
     fun beginLatencyTest(): PointF? {
         if (!visible || clock.width == 0) return null
         latencyTaps = 0
@@ -299,7 +305,8 @@ class OverlayPanel(private val service: ClickerService) {
         val point = targetPoint()
         store.point = point
         val settings = store.load()
-        message = controller.start(settings, point, immediate)
+        // "Langsung" berarti harga yang tampil sekarang memang yang mau dibeli.
+        message = (if (immediate) null else priceWarning(settings, point)) ?: controller.start(settings, point, immediate)
         if (message == null) {
             armedProduct = productText(settings)
             // Penanda tetap terlihat selama menunggu, tapi tidak bisa tergeser tanpa sengaja.
@@ -307,6 +314,40 @@ class OverlayPanel(private val service: ClickerService) {
             if (markerShown) windows.updateViewLayout(marker, markerParams)
         }
         render()
+    }
+
+    /**
+     * Batas yang tidak di bawah harga sekarang meloloskan harga normal. Ditolak kalau "Buat Pesanan" ditekan
+     * otomatis; selain itu cukup dipastikan sekali, karena Anda sendiri yang memesan dan bacaannya bisa keliru.
+     */
+    private fun priceWarning(s: ClickSettings, point: PointF): String? {
+        val limit = s.priceLimit ?: return null
+        service.rootInActiveWindow?.let { readPrices(it, Spot(point.x, point.y), total = null) }
+        val why = store.seen.refusal(limit) ?: return null
+        if (s.checkoutStage == CheckoutStage.ORDER_PLACED) return why
+        if (confirmed == why) return null
+        confirmed = why
+        return "$why\nKetuk Mulai sekali lagi kalau tetap mau."
+    }
+
+    /** Simpan harga yang terlihat untuk layar utama. @return kalimat untuk Cek teks, atau null kalau tidak berlaku. */
+    private fun readPrices(window: AccessibilityNodeInfo, point: Spot, total: Long?): String? {
+        val now = System.currentTimeMillis()
+        if (total != null) {
+            store.seen = store.seen.withTotal(total, now)
+            return null
+        }
+        ScreenReader.reminderCard(window, point)?.let { texts ->
+            val card = PriceRules.card(texts)
+            store.seen = store.seen.withCard(card, now)
+            return "Harga sesi: " + (card.session?.let { PriceRules.format(it) } ?: "disamarkan")
+        }
+        val atButton = CheckoutRules.isReminder(ScreenReader.labelAt(window, point)) ||
+            ScreenReader.buttons(window, store.load().buyKeywords, HashMap()).any { point in it }
+        if (!atButton) return null
+        val price = PriceRules.productPrice(ScreenReader.allTexts(window)) ?: return "Harga produk: tidak terbaca"
+        store.seen = store.seen.withProduct(price, now)
+        return "Harga produk: ${PriceRules.format(price)}"
     }
 
     /** Buktikan kata kunci checkout benar-benar terbaca di layar yang sedang terbuka. */
@@ -321,16 +362,21 @@ class OverlayPanel(private val service: ClickerService) {
             val buy = ScreenReader.buttons(window, s.buyKeywords, HashMap())
             val total = PriceRules.findTotal(ScreenReader.allTexts(window))
             if (s.pageKeywords.any { it in found } && window.packageName == MainActivity.SHOPEE_PACKAGE) store.checkoutChecked = true
-            listOf(
+            val price = readPrices(window, point, total)
+            listOfNotNull(
                 "Checkout: " + if (found.isEmpty()) "tidak terlihat" else found.joinToString { "\"$it\"" },
                 "Total: " + (total?.let { PriceRules.format(it) + limitText(it, s.priceLimit) } ?: "tidak terbaca"),
                 "Tombol beli: " + when {
-                    buy.isEmpty() -> "tidak terlihat"
                     buy.any { point in it } -> "ada di penanda"
+                    CheckoutRules.isReminder(ScreenReader.labelAt(window, point)) -> "masih \"Ingatkan Saya\" di penanda"
+                    buy.isEmpty() -> "tidak terlihat"
                     else -> "terlihat, tapi bukan di penanda"
                 },
+                price,
             ).joinToString("\n")
         }
+        store.lastCheck = "Cek teks ${Schedule.formatClock(SyncManager.serverNow() ?: (System.currentTimeMillis() * NANOS_PER_MS))} " +
+            "di ${window?.packageName}:\n$message"
         render()
     }
 
@@ -365,7 +411,7 @@ class OverlayPanel(private val service: ClickerService) {
 
         val problem = message
         val report = controller.lastReport
-        val alarm = idle && problem == null && report?.tooExpensive == true
+        val alarm = idle && problem == null && report?.alarm == true
         if (alarm != alarmShown) {
             alarmShown = alarm
             root.background = ui.rounded(ui.color(if (alarm) R.color.panel_stop else R.color.panel), 16)

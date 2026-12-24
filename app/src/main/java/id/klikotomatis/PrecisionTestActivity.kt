@@ -58,6 +58,21 @@ class PrecisionTestActivity : Activity() {
 
         /** Dua tombol "Beli Sekarang" di lembar varian. Yang lebih jauh dari titik klik tidak berfungsi. */
         TWO_BUTTONS,
+
+        /** Bukan lembar varian yang terbuka, tapi halaman pemeriksaan keamanan. */
+        BLOCKED,
+
+        /** Halaman checkout lama dimuat. */
+        SLOW,
+
+        /** Pesanan ternyata jadi setelah klik berhenti, seperti kalau ketukan terakhir mengenai "Buat Pesanan". */
+        LATE_ORDER,
+
+        /** Halaman produk dengan harga normal, sebelum sesi mulai. */
+        PRODUCT,
+
+        /** Daftar flash sale yang akan datang. Harga sesi di kartu kedua disamarkan. */
+        LIST,
     }
 
     private val ui by lazy { Ui(this) }
@@ -130,6 +145,18 @@ class PrecisionTestActivity : Activity() {
             addView(result, full())
             addView(ui.space(8))
             addView(copyButton, LinearLayout.LayoutParams(WRAP, WRAP))
+            when (scene) {
+                Scene.PRODUCT -> {
+                    addView(ui.text("Rp90.000", 30f, bold = true))
+                    addView(ui.text("Hemat Rp10.000 dengan voucher", 14f))
+                    addView(ui.text("Rp150.000", 16f))
+                }
+                Scene.LIST -> {
+                    addView(productCard("Botol minum", "Rp79.000", "Rp90.000"), full())
+                    addView(productCard("Lampu meja", "Rp?9.000", "Rp120.000"), full())
+                }
+                else -> Unit
+            }
         }
         val side = ui.dp(16)
         return ui.column(16).apply {
@@ -153,6 +180,21 @@ class PrecisionTestActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun productCard(name: String, price: String, before: String): View = ui.row().apply {
+        isClickable = true
+        addView(ui.column().apply {
+            addView(ui.text(name, 15f))
+            addView(ui.row().apply {
+                addView(ui.text(price, 17f, bold = true).apply { setPadding(0, 0, ui.dp(8), 0) })
+                addView(ui.text(before, 13f))
+            })
+        }, weight())
+        addView(ui.text("Ingatkan Saya", 14f, bold = true).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+        }, LinearLayout.LayoutParams(ui.dp(120), ui.dp(48)))
     }
 
     override fun onStop() {
@@ -216,7 +258,9 @@ class PrecisionTestActivity : Activity() {
                     pad.become("Buat Pesanan", R.color.warn)
                 }
             }
-            else -> if (++productClicks % sheetAfter == 0 && dialogs.isEmpty() && layers.isEmpty()) openSheet()
+            else -> if (++productClicks % sheetAfter == 0 && dialogs.isEmpty() && layers.isEmpty()) {
+                if (scene == Scene.BLOCKED) openBlocker() else openSheet()
+            }
         }
     }
 
@@ -232,7 +276,7 @@ class PrecisionTestActivity : Activity() {
             if (closeEarly && sheetClicks == CLOSE_AFTER) closePages() else if (sheetClicks == SHEET_CLICKS) openCheckout()
         }
         button.become("Beli Sekarang", R.color.accent)
-        val lift = if (scene == Scene.SAME_SPOT) 0 else ui.dp(190)
+        val lift = if (scene == Scene.SAME_SPOT || scene == Scene.PRODUCT) 0 else ui.dp(190)
         val content = ui.column().apply {
             addView(ui.text("Pilih varian", 18f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER }, full())
             if (scene == Scene.TWO_BUTTONS) {
@@ -240,6 +284,16 @@ class PrecisionTestActivity : Activity() {
             }
         }
         openPage(0x99000000.toInt(), button, lift, content)
+    }
+
+    private fun openBlocker() {
+        val button = pad { wrongClicks++ }
+        button.become("Retry", R.color.muted)
+        val content = ui.column(24).apply {
+            addView(ui.text("Pemeriksaan Keamanan", 18f, bold = true))
+            addView(ui.text("Jaringan bermasalah. Mohon ubah ke koneksi yang tersedia.", 15f))
+        }
+        openPage(ui.color(R.color.bg), button, 0, content)
     }
 
     private fun openCheckout() {
@@ -268,7 +322,13 @@ class PrecisionTestActivity : Activity() {
             title.text = "Checkout pesanan Anda hari ini di toko latihan"
             button.visibility = View.VISIBLE
             total.visibility = View.VISIBLE
-        }, CHECKOUT_LOAD_MS)
+            if (scene == Scene.LATE_ORDER) {
+                button.postDelayed({
+                    title.text = CheckoutRules.ORDER_KEYWORDS.first()
+                    button.visibility = View.INVISIBLE
+                }, LATE_ORDER_MS)
+            }
+        }, if (scene == Scene.SLOW) SLOW_LOAD_MS else CHECKOUT_LOAD_MS)
     }
 
     /** Halaman baru dengan [button] tepat di atas tombol produk, atau [lift] piksel lebih tinggi. */
@@ -318,7 +378,7 @@ class PrecisionTestActivity : Activity() {
                     }
                     TestBridge.SCHEDULED -> onScheduled(data)
                     // Beri waktu ketukan terakhir masuk sebelum dihitung.
-                    TestBridge.FINISHED -> pad.postDelayed({ finish(data) }, 200)
+                    TestBridge.FINISHED -> pad.postDelayed({ finish(data) }, if (scene == Scene.LATE_ORDER) LATE_ORDER_MS * 4 else 200)
                 }
             }
         })
@@ -372,6 +432,7 @@ class PrecisionTestActivity : Activity() {
             append("Latensi sentuhan ${data.getDouble(TestBridge.LATENCY).oneDecimal()} ms (sudah dikompensasi).\n")
             append("Berhenti: $reason.")
             if (checkoutShown) append("\n$orderClicks klik mengenai Buat Pesanan.")
+            if (scene == Scene.BLOCKED) append("\n$wrongClicks klik di halaman pemeriksaan keamanan.")
             if (scene == Scene.TWO_BUTTONS) append("\n$wrongClicks klik di tombol yang salah.")
             if (scene == Scene.REMINDER) append("\n$reminderClicks klik mengenai Ingatkan Saya.")
         }
@@ -437,6 +498,8 @@ class PrecisionTestActivity : Activity() {
         private const val CLOSE_AFTER = 4
         private const val SWAP_AFTER = 20
         private const val CHECKOUT_LOAD_MS = 700L
+        private const val SLOW_LOAD_MS = 2_500L
+        private const val LATE_ORDER_MS = 600L
         private const val SALE_LATE_MS = 300L
     }
 }

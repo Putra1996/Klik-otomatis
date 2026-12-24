@@ -1,5 +1,6 @@
 package id.klikotomatis
 
+import android.app.Activity
 import android.app.NotificationManager
 import android.app.UiAutomation
 import android.content.Context
@@ -14,7 +15,9 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.EditText
 import android.widget.ScrollView
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import id.klikotomatis.PrecisionTestActivity.Scene
@@ -188,7 +191,7 @@ class AuditTest {
         val gapP95 = number("p95 ([\\d,]+) ms")
         val gapP99 = number("p99 ([\\d,]+) ms")
         val gapMax = number("terburuk ([\\d,]+) ms")
-        val onWrong = number("(\\d+) klik di tombol yang salah")?.toInt()
+        val onWrong = number("(\\d+) klik di (?:tombol yang salah|halaman pemeriksaan keamanan)")?.toInt()
         val onOrder = number("(\\d+) klik mengenai Buat Pesanan")?.toInt()
         val onReminder = number("(\\d+) klik mengenai Ingatkan Saya")?.toInt()
     }
@@ -439,7 +442,7 @@ class AuditTest {
         val checkout = check("Total: Rp")
         audit("Cek teks di halaman produk: ${product.replace('\n', ' ')} | di halaman checkout: ${checkout.replace('\n', ' ')}")
         screenshot("cek-teks")
-        assertEquals("Checkout: tidak terlihat\nTotal: tidak terbaca\nTombol beli: ada di penanda", product)
+        assertEquals("Checkout: tidak terlihat\nTotal: tidak terbaca\nTombol beli: ada di penanda\nHarga produk: tidak terbaca", product)
         assertEquals("Checkout: \"Buat Pesanan\"\nTotal: Rp99.000\nTombol beli: tidak terlihat", checkout)
     }
 
@@ -654,9 +657,180 @@ class AuditTest {
         screenshot("utama-2")
         onMain { scroll.scrollTo(0, 100_000) }
         screenshot("utama-3")
+        val hash = waitFor("hash di Tentang") { textIn(main, Regex("[0-9a-f]{64}")) }
+        audit("Tentang: ${textIn(main, Regex("Klik Otomatis \\d.*"))}, SHA-256 $hash. Laporan: ${DeviceInfo.describe(main).replace('\n', ' ')}")
+        assertTrue(hash.startsWith(DeviceInfo.apkHash(main)))
         onMain { service.panel.show() }
         screenshot("panel")
         assertTrue(onMain { service.panel.visible })
+    }
+
+    private fun textIn(main: Activity, pattern: Regex): String? =
+        onMain { (find(main.window.decorView) { it is TextView && it.isShown && pattern.containsMatchIn(it.text) } as? TextView)?.text?.toString() }
+
+    private fun openMain(): Activity = inst.startActivitySync(
+        Intent(inst.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+    ).also { inst.waitForIdleSync() }
+
+    private fun centerOf(text: String, nth: Int = 0): PointF {
+        val r = Rect()
+        waitFor(text) {
+            service.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.filter { it.isVisibleToUser && it.text?.toString() == text }?.getOrNull(nth)
+        }.getBoundsInScreen(r)
+        return PointF(r.exactCenterX(), r.exactCenterY())
+    }
+
+    private fun press(button: () -> View): String {
+        onMain { button().performClick() }
+        Thread.sleep(300)
+        return onMain { service.panel.statusText }.replace('\n', ' ')
+    }
+
+    /** Pasang penanda di [point] dan tampilkan panel dari awal. */
+    private fun panelAt(point: PointF) {
+        onMain { service.panel.hide() }
+        SettingsStore(inst.targetContext).point = point
+        onMain { service.panel.show() }
+        Thread.sleep(500)
+    }
+
+    /**
+     * Harga produk tiruan Rp90.000, total checkout Rp99.000. Batas yang tidak di bawah harga sekarang tidak
+     * tersimpan di layar utama, dan Mulai menanyakannya sekali lagi atau menolaknya.
+     */
+    @Test
+    fun k0_batasDibandingHargaSekarang() {
+        val context = inst.targetContext
+        context.getSharedPreferences("setelan", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = SettingsStore(context)
+        val later = Schedule.fromEpochNanos(SyncManager.serverNow()!! + 3_600 * NANOS_PER_SEC)
+        val s = store.load().copy(startAt = later, hasVariants = false)
+        store.save(s)
+
+        openTestScreen(Scene.LIST)
+        panelAt(centerOf("Ingatkan Saya", 1))
+        val hidden = press { service.panel.checkButton }
+        assertNull(store.seen.session)
+        panelAt(centerOf("Ingatkan Saya"))
+        val card = press { service.panel.checkButton }
+        audit("Cek teks di daftar flash sale: \"$card\" | harga disamarkan: \"$hidden\"")
+        screenshot("daftar")
+        assertTrue("Harga sesi: Rp79.000" in card && "Harga sesi: disamarkan" in hidden)
+        assertEquals(79_000L, store.seen.session)
+        assertEquals(90_000L, store.seen.product)
+
+        openTestScreen(Scene.PRODUCT)
+        val point = padCenter()
+        panelAt(point)
+        val product = press { service.panel.checkButton }
+        store.save(s.copy(maxPrice = 95_000))
+        val asked = press { service.panel.startButton }
+        assertEquals(RunController.Phase.IDLE, service.controller.phase)
+        screenshot("batas-ditanya")
+        press { service.panel.startButton }
+        assertEquals(RunController.Phase.ARMED, service.controller.phase)
+        service.controller.stop()
+        waitFor("batal") { if (service.controller.phase == RunController.Phase.IDLE) true else null }
+        store.save(s.copy(maxPrice = 95_000, checkoutStage = CheckoutStage.ORDER_PLACED))
+        val refused = List(2) { press { service.panel.startButton } }
+        assertEquals(RunController.Phase.IDLE, service.controller.phase)
+        audit("Cek teks di halaman produk: \"$product\" | Mulai dengan batas Rp95.000: \"$asked\" | sampai pesanan dibuat, dua kali: $refused")
+        assertTrue("Harga produk: Rp90.000" in product)
+        assertTrue("sekali lagi" in asked)
+        assertTrue(refused.all { "tidak di bawah harga sekarang" in it && "sekali lagi" !in it })
+
+        // Layar utama menolak batas yang sama.
+        fun type(price: String): Pair<Long?, String?> {
+            val main = openMain()
+            val field = assertNotNull(find(main.window.decorView) { it is EditText && it.contentDescription == "Harga maksimum dalam rupiah" }) as EditText
+            onMain { field.setText(price); field.requestRectangleOnScreen(Rect(0, -400, field.width, field.height * 5), true) }
+            screenshot("harga-$price")
+            val info = textIn(main, Regex("Tidak disimpan|melewati batas ini"))
+            onMain { main.finish() }
+            return store.load().maxPrice to info
+        }
+        val typed = listOf("95000", "85000").map { type(it) }
+
+        // Total checkout pada harga normal adalah pembanding yang tepat: 95.000 ada di bawah 99.000.
+        openTestScreen(Scene.PRODUCT)
+        for (clicks in listOf(12, 10)) {
+            val finished = startNow(base.copy(stopOnCheckout = false, stopAfterClicks = clicks), point)
+            waitFor("klik selesai") { finished() }
+            Thread.sleep(1_500)
+        }
+        panelAt(point)
+        val checkout = press { service.panel.checkButton }
+        assertEquals(99_000L, store.seen.total)
+        val typedAgain = listOf("95000", "99000").map { type(it) }
+        audit("batas diketik di layar utama: 95000 -> ${typed[0]}, 85000 -> ${typed[1]}. Sesudah \"$checkout\": 95000 -> ${typedAgain[0]}, 99000 -> ${typedAgain[1]}")
+        assertEquals(listOf(null, 85_000L, 95_000L, null), (typed + typedAgain).map { it.first })
+        assertTrue("Tidak disimpan" in typed[0].second!! && "Tidak disimpan" in typedAgain[1].second!!)
+
+        openTestScreen(Scene.PRODUCT)
+        store.save(s.copy(maxPrice = 95_000))
+        panelAt(padCenter())
+        press { service.panel.startButton }
+        assertEquals(RunController.Phase.ARMED, service.controller.phase, "total normal Rp99.000 sudah ditolak batas Rp95.000")
+    }
+
+    /** Captcha atau gangguan jaringan muncul di tengah klik: berhenti dengan status gagal, tanpa diketuk. */
+    @Test
+    fun k1_halamanPenghalang() {
+        openTestScreen(Scene.BLOCKED)
+        val runs = List(3) { runTest(base.copy(stopAfterMs = 10_000)) }
+        val history = RunHistory(inst.targetContext).all().first()
+        audit("halaman pemeriksaan keamanan: ${runs.map { it.report.reason }.distinct()}, klik di halaman itu ${runs.map { it.onWrong }}, " +
+            "ditahan ${runs.map { it.report.longestHoldMs }} ms. Riwayat: ${history.replace('\n', ' ')}")
+        for (r in runs) {
+            assertEquals(StopReason.BLOCKED_PAGE, r.report.reason)
+            assertEquals(0, r.onWrong)
+            assertTrue(r.report.longestHoldMs in 800..2_500)
+        }
+        assertTrue("RUN GAGAL" in history && "Pemeriksaan Keamanan" in history)
+    }
+
+    /** Checkout yang baru muncul setelah 2,5 detik bukan penghalang: ditunggu, lalu total dibaca. */
+    @Test
+    fun k2_checkoutLama() {
+        openTestScreen(Scene.SLOW)
+        val runs = List(3) { runTest(base.copy(stopAfterMs = 10_000)) }
+        audit("checkout yang dimuat 2,5 detik: ${runs.map { it.report.reason }.distinct()}, klik di Buat Pesanan ${runs.map { it.onOrder }}, " +
+            "ditahan ${runs.map { it.report.longestHoldMs }} ms, total ${runs.map { it.report.total }}")
+        for (r in runs) {
+            assertEquals(StopReason.CHECKED_OUT, r.report.reason)
+            assertEquals(0, r.onOrder)
+            assertEquals(99_000L, r.report.total)
+            assertTrue(r.report.longestHoldMs > 1_500)
+        }
+    }
+
+    /** Pesanan ternyata jadi 0,6 detik setelah klik berhenti, dengan total di atas batas. */
+    @Test
+    fun k3_pesananTerlanjurDibuat() {
+        val history = RunHistory(inst.targetContext)
+        history.clear()
+        openTestScreen(Scene.LATE_ORDER)
+        val before = runTest(base.copy(stopAfterMs = 10_000, maxPrice = 100_000, priceGuard = true))
+        val fine = waitFor("pesanan tercatat") { history.all().first().takeIf { "Pesanan sudah dibuat" in it } }
+        assertNull(history.alarm)
+        runTest(base.copy(stopAfterMs = 10_000, maxPrice = 50_000, priceGuard = true))
+        val entry = waitFor("pesanan tercatat") { history.all().first().takeIf { "PESANAN SUDAH DIBUAT — CEK HARGA" in it } }
+        val panel = waitFor("panel diperbarui") { onMain { service.panel.statusText }.takeIf { "PESANAN SUDAH DIBUAT" in it } }
+        audit("pesanan terlanjur dibuat: di bawah batas \"${fine.replace('\n', ' ')}\" | di atas batas \"${entry.replace('\n', ' ')}\" | panel \"${panel.replace('\n', ' ')}\"")
+        assertEquals(StopReason.CHECKED_OUT, before.report.reason)
+        assertEquals(2, history.all().size, "kabar susulan harus mengganti catatan, bukan menambah")
+        onMain { service.panel.hide() }
+        val main = openMain()
+        assertNotNull(textIn(main, Regex("^PESANAN SUDAH DIBUAT — CEK HARGA$")))
+        screenshot("spanduk")
+        val scroll = assertNotNull(find(main.window.decorView) { it is ScrollView }) as ScrollView
+        onMain { scroll.scrollTo(0, 100_000) }
+        screenshot("riwayat")
+        onMain { find(main.window.decorView) { it is TextView && it.text.toString() == "Sudah saya cek" }!!.performClick() }
+        assertNull(history.alarm)
+        assertNull(textIn(main, Regex("^PESANAN SUDAH DIBUAT — CEK HARGA$")))
+        onMain { main.finish() }
     }
 
     private fun find(view: View, match: (View) -> Boolean): View? {

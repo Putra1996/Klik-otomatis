@@ -72,7 +72,8 @@ class TestBridge : BroadcastReceiver() {
         private const val QUICK_CLICKS = 25
         private val ABORT_REASONS = setOf(
             StopReason.USER_STOP, StopReason.TOUCH_CONFLICT, StopReason.LEFT_APP, StopReason.SCREEN_OFF,
-            StopReason.SCREEN_ROTATED, StopReason.GESTURE_FAILED, StopReason.SCREEN_UNREADABLE, StopReason.SERVICE_STOPPED,
+            StopReason.SCREEN_ROTATED, StopReason.GESTURE_FAILED, StopReason.SCREEN_UNREADABLE, StopReason.BLOCKED_PAGE,
+            StopReason.SERVICE_STOPPED,
         )
         private const val REPLY = "balasan"
         private const val X = "x"

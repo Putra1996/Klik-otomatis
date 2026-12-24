@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
 import id.klikotomatis.core.BlindWatch
+import id.klikotomatis.core.BlockerRules
 import id.klikotomatis.core.CheckoutRules
 import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickSettings
@@ -38,7 +39,8 @@ class Baseline(
  * Di halaman baru ketukan hanya dilanjutkan kalau tombol beli terlihat. "Tidak ada tanda checkout" saja
  * tidak cukup: halaman checkout yang sedang dimuat juga begitu, lalu "Buat Pesanan" muncul tepat saat
  * ketukan berikutnya mendarat. Pernah dicoba melanjutkan ke target terakhir setelah ditahan 400 ms: di
- * emulator, 15 dari 36 run menekan "Buat Pesanan". Jadi penahanan ini sengaja tanpa batas waktu sendiri.
+ * emulator, 15 dari 36 run menekan "Buat Pesanan". Jadi penahanan ini berlaku sampai batas durasi, kecuali
+ * halamannya dikenali sebagai penghalang ([BlockerRules]).
  */
 class ScreenWatcher(
     private val service: ClickerService,
@@ -66,6 +68,7 @@ class ScreenWatcher(
     @Volatile
     private var baseline = Baseline(null, NO_WINDOW, emptySet(), null, TargetPicker(original, emptyList(), null, screenWidth))
     private var overLimitSince = 0L
+    private var nextBlockerCheck = 0L
     private val blind = BlindWatch()
     val holds = HoldTimer()
 
@@ -167,6 +170,21 @@ class ScreenWatcher(
         return null
     }
 
+    /**
+     * Klik sudah berhenti di halaman checkout, tapi satu ketukan bisa terlanjur jalan. Kalau ketukan itu (atau
+     * pengguna sendiri) menekan "Buat Pesanan", tanda pesanan berhasil muncul beberapa saat kemudian.
+     */
+    fun waitForOrder(timeoutMs: Long, stillWanted: () -> Boolean): Boolean {
+        val end = androidClock.now() + timeoutMs * NANOS_PER_MS
+        val signs = settings.orderKeywords - baseline.alreadyVisible
+        while (androidClock.now() < end && stillWanted()) {
+            val root = activeRoot()?.takeIf { baseline.packageName == null || it.packageName?.toString() == baseline.packageName }
+            if (root != null && signs.any { ScreenReader.isVisible(root, it) }) return true
+            Thread.sleep(150)
+        }
+        return false
+    }
+
     /** Di Android 13+ akar layar bisa diambil tanpa ikut menyalin puluhan elemen di bawahnya. */
     private fun activeRoot(): AccessibilityNodeInfo? = try {
         when {
@@ -239,7 +257,14 @@ class ScreenWatcher(
             } else {
                 blind.readable()
                 hold = if (guard.strict) aim(root, sameWindow = root.windowId == home) else null
-                holds.update(hold, androidClock.now())
+                val held = holds.update(hold, androidClock.now())
+                if (hold == Hold.NO_BUY_BUTTON && held >= HoldTimer.BLOCKED_AFTER) {
+                    blocker(root)?.let {
+                        detail = it
+                        signals.requestStop(StopReason.BLOCKED_PAGE)
+                        return
+                    }
+                }
                 if (hold == Hold.PRICE_TOO_HIGH && overLimitFor(OVER_LIMIT_CONFIRM)) {
                     signals.requestStop(StopReason.PRICE_TOO_HIGH)
                     return
@@ -289,6 +314,14 @@ class ScreenWatcher(
         return pick.nearest(target.spot).center.also { guessed = it }
     }
 
+    /** Membaca semua teks itu berat bagi aplikasi yang sedang memuat, jadi cukup sesekali. */
+    private fun blocker(root: AccessibilityNodeInfo): String? {
+        val now = androidClock.now()
+        if (now < nextBlockerCheck) return null
+        nextBlockerCheck = now + BLOCKER_EVERY
+        return BlockerRules.find(ScreenReader.allTexts(root))
+    }
+
     /** Potongan harga bisa baru masuk sesaat setelah halaman tampil, jadi jangan menyerah di bacaan pertama. */
     private fun overLimitFor(nanos: Long) = overLimitSince != 0L && androidClock.now() - overLimitSince >= nanos
 
@@ -296,6 +329,7 @@ class ScreenWatcher(
         private const val POLL = 40 * NANOS_PER_MS
         private const val POLL_HELD = 12 * NANOS_PER_MS
         private const val OVER_LIMIT_CONFIRM = 1_000 * NANOS_PER_MS
+        private const val BLOCKER_EVERY = 200 * NANOS_PER_MS
         private const val NO_WINDOW = -1
     }
 }

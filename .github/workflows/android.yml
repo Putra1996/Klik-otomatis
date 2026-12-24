@@ -53,6 +53,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write # SEMENTARA: untuk mengekspor APK dan tangkapan layar
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +70,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          UJI: id.klikotomatis.AuditTest#e4_hargaMaksimum,id.klikotomatis.AuditTest#e7_cekTeks,id.klikotomatis.AuditTest#e9_lembarTertutupLaluTerbukaLagi,id.klikotomatis.AuditTest#i0_setelanLama,id.klikotomatis.AuditTest#i1_mulaiMenungguHargaDanVarian,id.klikotomatis.AuditTest#i_tampilan,id.klikotomatis.AuditTest#k0_batasDibandingHargaSekarang,id.klikotomatis.AuditTest#k1_halamanPenghalang,id.klikotomatis.AuditTest#k2_checkoutLama,id.klikotomatis.AuditTest#k3_pesananTerlanjurDibuat
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
@@ -82,3 +86,12 @@ jobs:
         with:
           name: audit-api-${{ matrix.api }}
           path: audit/
+      - name: Ekspor sementara
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp apk/KlikOtomatis-apk/app-release.apk audit/
+          tar czf a.tgz audit
+          base64 -w0 a.tgz | jq -Rs '{encoding:"base64",content:.}' > b.json
+          echo "::notice title=blob ${{ matrix.api }}::$(gh api repos/${{ github.repository }}/git/blobs --input b.json --jq .sha)"

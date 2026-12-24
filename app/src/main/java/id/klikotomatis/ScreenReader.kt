@@ -3,6 +3,7 @@ package id.klikotomatis
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import id.klikotomatis.core.CheckoutRules
+import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.ScreenText
 import id.klikotomatis.core.Spot
 
@@ -11,6 +12,7 @@ object ScreenReader {
     private const val MAX_NODES = 300
     private const val MAX_TEXTS = 800
     private const val MAX_PARENTS = 4
+    private const val MAX_CARD = 0.35f
 
     fun isVisible(root: AccessibilityNodeInfo, keyword: String): Boolean =
         root.findAccessibilityNodeInfosByText(keyword).orEmpty().any {
@@ -66,6 +68,29 @@ object ScreenReader {
         }
         visit(root)
         return best?.text
+    }
+
+    /**
+     * Teks di kartu daftar yang tombol "Ingatkan Saya"-nya ada di [spot], atau null. Di halaman produk tombol itu
+     * ada di bilah bawah, dan wadah terdekat yang memuat harga adalah seluruh halaman; itu bukan kartu.
+     */
+    fun reminderCard(root: AccessibilityNodeInfo, spot: Spot): List<ScreenText>? {
+        val bounds = Rect()
+        root.getBoundsInScreen(bounds)
+        val tallest = bounds.height() * MAX_CARD
+        val button = root.findAccessibilityNodeInfosByText(CheckoutRules.REMINDER).orEmpty().firstOrNull {
+            it.getBoundsInScreen(bounds)
+            it.isVisibleToUser && CheckoutRules.isReminder(it.text ?: it.contentDescription) && bounds.contains(spot.x.toInt(), spot.y.toInt())
+        } ?: return null
+        var n: AccessibilityNodeInfo? = button.parent
+        while (n != null) {
+            n.getBoundsInScreen(bounds)
+            if (bounds.height() > tallest) return null
+            val texts = allTexts(n)
+            if (PriceRules.hasPrice(texts)) return texts
+            n = n.parent
+        }
+        return null
     }
 
     fun allTexts(root: AccessibilityNodeInfo): List<ScreenText> {

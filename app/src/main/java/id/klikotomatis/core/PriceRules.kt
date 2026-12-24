@@ -1,9 +1,10 @@
 package id.klikotomatis.core
 
-/** Membaca total pembayaran dari teks di halaman checkout. */
+/** Membaca harga dari teks di layar. */
 object PriceRules {
-    // "Rp1,5jt" dan "Rp99rb" sengaja ditolak: itu angka pembulatan, bukan total.
-    private val rupiah = Regex("""(?i)rp\.?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?![\d.,]*\s*(?:rb|jt|k)\b)""")
+    // "Rp1,5jt" dan "Rp99rb" sengaja ditolak: itu angka pembulatan, bukan total. "Rp1?.000" juga: disamarkan.
+    private val rupiah = Regex("""(?i)rp\.?\s*(\d{1,3}(?:\.\d{3})+|\d+)(?![\d.,]*(?:\s*(?:rb|jt|k)\b|[?*•]))""")
+    private val masked = Regex("""(?i)rp\.?\s*[\d.,]*[?*•]""")
     private val bare = Regex("""\d{1,3}(?:\.\d{3})+""")
     private val labels = listOf("total pembayaran", "total pesanan", "total")
     private val notTotals =
@@ -33,6 +34,30 @@ object PriceRules {
         }
         return null
     }
+
+    /**
+     * Harga barang di halaman produk: teks yang isinya hanya harga dan hurufnya paling besar. Untuk rentang
+     * varian ("Rp90.000 - Rp120.000") yang terkecil dipakai, karena batasnya harus di bawah semuanya.
+     */
+    fun productPrice(texts: List<ScreenText>): Long? = texts
+        .filter { t -> amounts(t.text).isNotEmpty() && isPriceOnly(CheckoutRules.clean(t.text).orEmpty()) }
+        .maxWithOrNull(compareBy<ScreenText> { it.height }.thenByDescending { it.top })
+        ?.let { amounts(it.text).min() }
+
+    /** Harga sesi adalah yang terkecil di kartunya; yang terbesar adalah harga coret. */
+    fun card(texts: List<ScreenText>): CardPrices {
+        val hidden = texts.any { masked.containsMatchIn(it.text) }
+        val prices = texts.filter { isPriceOnly(CheckoutRules.clean(it.text).orEmpty()) }.flatMap { amounts(it.text) }
+        return CardPrices(
+            session = prices.minOrNull().takeUnless { hidden },
+            normal = prices.maxOrNull()?.takeIf { hidden || it > prices.min() },
+            masked = hidden,
+        )
+    }
+
+    fun hasPrice(texts: List<ScreenText>): Boolean = texts.any { amounts(it.text).isNotEmpty() || masked.containsMatchIn(it.text) }
+
+    private fun isPriceOnly(clean: String): Boolean = clean.replace(rupiah, "").replace(bare, "").all { it in " -–~" }
 
     private fun isLabel(text: String, label: String): Boolean {
         val clean = CheckoutRules.clean(text)?.lowercase() ?: return false

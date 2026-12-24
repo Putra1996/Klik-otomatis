@@ -4,6 +4,7 @@ import android.content.Context
 import id.klikotomatis.core.Hold
 import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.Refusal
+import id.klikotomatis.core.SeenPrices
 import id.klikotomatis.core.ServerTime
 import id.klikotomatis.core.StopReason
 import java.util.Locale
@@ -39,8 +40,10 @@ data class RunReport(
     /** Total di halaman checkout, kalau terbaca. */
     val total: Long? = null,
     val maxPrice: Long? = null,
-    /** Berhenti di halaman checkout, dan "Buat Pesanan" belum ditekan. */
+    /** Berhenti di halaman checkout, sebelum "Buat Pesanan" sengaja ditekan. */
     val atCheckoutPage: Boolean = false,
+    /** Tanda pesanan berhasil terlihat di layar. */
+    val ordered: Boolean = false,
     /** Selang terlama ketukan ditahan, dan alasannya. */
     val longestHoldMs: Long = 0,
     val longestHoldText: String? = null,
@@ -51,17 +54,26 @@ data class RunReport(
 ) {
     /** Terputus karena gangguan, bukan karena aturan berhenti atau keputusan pengguna. */
     val failed: Boolean
-        get() = reason == StopReason.SCREEN_UNREADABLE || reason == StopReason.SERVICE_STOPPED || reason == StopReason.GESTURE_FAILED
+        get() = when (reason) {
+            StopReason.SCREEN_UNREADABLE, StopReason.SERVICE_STOPPED, StopReason.GESTURE_FAILED, StopReason.BLOCKED_PAGE -> true
+            StopReason.DURATION, StopReason.HARD_LIMIT -> hold == Hold.NO_BUY_BUTTON
+            else -> false
+        }
 
     /** Harga di halaman checkout melewati batas pengguna. */
     val tooExpensive: Boolean
-        get() = reason == StopReason.PRICE_TOO_HIGH || atCheckoutPage && maxPrice != null && total != null && total > maxPrice
+        get() = reason == StopReason.PRICE_TOO_HIGH || (atCheckoutPage || ordered) && maxPrice != null && total != null && total > maxPrice
+
+    /** Perlu dilihat pengguna sekarang juga: panel merah, spanduk di layar utama, dan merah di Riwayat. */
+    val alarm: Boolean get() = tooExpensive || ordered && maxPrice != null && total == null
 
     private fun priceText(): String? {
         val sum = total?.let { PriceRules.format(it) }
         val limit = maxPrice?.let { PriceRules.format(it) }
         return when {
-            tooExpensive -> "JANGAN BELI: total $sum melewati batas $limit."
+            ordered && alarm -> "$ORDERED_ALARM\n" + if (sum == null) "Totalnya tidak terbaca." else "Total $sum melewati batas $limit."
+            tooExpensive -> "$PRICE_ALARM: total $sum melewati batas $limit."
+            ordered -> "Pesanan sudah dibuat." + if (sum == null) "" else " Total $sum."
             !atCheckoutPage -> null
             sum == null -> "Total tidak terbaca. Periksa harganya sendiri sebelum Buat Pesanan."
             limit != null -> "Total $sum, masih di bawah batas $limit."
@@ -82,6 +94,7 @@ data class RunReport(
         StopReason.GESTURE_FAILED -> "sistem menolak sentuhan. Matikan lalu nyalakan lagi layanan aksesibilitas"
         StopReason.HARD_LIMIT -> "batas pengaman 30 detik"
         StopReason.SCREEN_UNREADABLE -> "layar tidak terbaca, jadi klik tidak diteruskan"
+        StopReason.BLOCKED_PAGE -> "layar menampilkan \"$detail\". Selesaikan sendiri, lalu lanjutkan manual"
         StopReason.SERVICE_STOPPED -> "layanan aksesibilitas dimatikan. Nyalakan lagi di setelan HP"
         StopReason.PRICE_TOO_HIGH -> "harga melewati batas. Buat Pesanan tidak ditekan"
     }
@@ -118,6 +131,16 @@ data class RunReport(
     }
 }
 
+private const val ORDERED_ALARM = "PESANAN SUDAH DIBUAT — CEK HARGA"
+private const val PRICE_ALARM = "JANGAN BELI"
+
+/** @return kenapa [limit] ditolak, atau null kalau batasnya di bawah harga normal yang terbaca. */
+fun SeenPrices.refusal(limit: Long): String? = normal?.takeIf { refuses(limit) }?.let {
+    "Batas ${PriceRules.format(limit)} tidak di bawah " +
+        (if (total != null) "total checkout" else "harga") + " sekarang (${PriceRules.format(it)}), jadi harga normal bisa lolos." +
+        if (total == null) " Kalau selisihnya karena ongkir, buka checkout produk ini lalu ketuk Cek teks." else ""
+}
+
 fun Hold.text(): String = when (this) {
     Hold.SALE_NOT_STARTED -> "tombolnya masih \"Ingatkan Saya\""
     Hold.NO_BUY_BUTTON -> "tombol beli tidak terlihat di halaman ini"
@@ -140,12 +163,36 @@ class RunHistory(context: Context) {
 
     fun all(): List<String> = prefs.getString("isi", "").orEmpty().split(SEPARATOR).filter { it.isNotBlank() }
 
-    fun add(report: RunReport) = add(report.title, report.fullText())
+    /** Peringatan harga yang belum ditandai "sudah dicek", atau null. */
+    var alarm: String?
+        get() = prefs.getString("peringatan", null)
+        set(v) = prefs.edit().putString("peringatan", v).apply()
+
+    fun add(report: RunReport) {
+        add(report.title, report.fullText())
+        raise(report)
+    }
+
+    /** Kabar yang datang belakangan tentang run yang sudah tercatat. */
+    fun replace(old: RunReport, new: RunReport) {
+        val was = entry(old.title, old.fullText())
+        save(all().map { if (it == was) entry(new.title, new.fullText()) else it })
+        raise(new)
+    }
+
+    private fun raise(report: RunReport) {
+        if (report.alarm) alarm = entry(report.title, report.shortText())
+    }
+
+    fun isAlarm(entry: String): Boolean = entry.substringAfter('\n').let { it.startsWith(ORDERED_ALARM) || it.startsWith(PRICE_ALARM) }
+
+    private fun entry(title: String, text: String) = "$title\n$text"
 
     fun add(title: String, text: String) {
-        val entries = listOf("$title\n$text") + all()
-        prefs.edit().putString("isi", entries.take(MAX).joinToString(SEPARATOR)).apply()
+        save(listOf(entry(title, text)) + all())
     }
+
+    private fun save(entries: List<String>) = prefs.edit().putString("isi", entries.take(MAX).joinToString(SEPARATOR)).apply()
 
     fun clear() = prefs.edit().clear().apply()
 

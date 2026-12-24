@@ -9,6 +9,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +38,7 @@ import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.NANOS_PER_SEC
 import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.Schedule
+import id.klikotomatis.core.SeenPrices
 import id.klikotomatis.core.TimeSource
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -68,6 +70,9 @@ class MainActivity : Activity() {
     private lateinit var modeInfo: TextView
     private lateinit var variantChips: Map<Boolean, TextView>
     private lateinit var variantInfo: TextView
+    private lateinit var alarmCard: View
+    private lateinit var alarmTitle: TextView
+    private lateinit var alarmText: TextView
     private lateinit var noticeCard: View
     private lateinit var noticeText: TextView
     private lateinit var gapField: EditText
@@ -85,6 +90,12 @@ class MainActivity : Activity() {
     private lateinit var priceSwitch: Switch
     private lateinit var priceField: EditText
     private lateinit var priceInfo: TextView
+    private lateinit var seenInfo: TextView
+    private lateinit var seenActions: View
+    private lateinit var sessionButton: TextView
+
+    /** Batas yang diketik tapi tidak disimpan karena meloloskan harga normal. */
+    private var refusedPrice: Long? = null
     private lateinit var buyField: EditText
     private lateinit var historyList: LinearLayout
     private lateinit var historyCard: View
@@ -101,6 +112,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         SyncManager.syncIfOlderThan(60)
+        // Harga di Shopee bisa baru dibaca lewat panel, jadi batas yang tertulis diperiksa ulang.
+        savePrice(priceField.text.toString())
         renderSetup()
         renderHistory()
         tick.run()
@@ -128,7 +141,7 @@ class MainActivity : Activity() {
 
     private fun buildScreen(): View {
         val content = ui.column(16)
-        listOf(noticeCard(), clockCard(), setupCard(), scheduleCard(), speedCard(), stopCard(), testCard(), historyCard())
+        listOf(alarmCard(), noticeCard(), clockCard(), setupCard(), scheduleCard(), speedCard(), stopCard(), testCard(), historyCard(), aboutCard())
             .forEach { content.addView(it, full().apply { bottomMargin = ui.dp(12) }) }
 
         val scroll = ScrollView(this).apply {
@@ -174,6 +187,24 @@ class MainActivity : Activity() {
 
     private fun TextView.isAccessibilityHeadingCompat() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
+    }
+
+    private fun alarmCard(): View {
+        val white = ui.color(R.color.panel_ink)
+        alarmTitle = ui.text("", 24f, white, bold = true)
+        alarmText = ui.text("", 16f, white)
+        alarmCard = ui.column(20).apply {
+            background = ui.rounded(ui.color(R.color.panel_stop), 16)
+            addView(alarmTitle, full())
+            addView(ui.space(8))
+            addView(alarmText, full())
+            addView(ui.space(14))
+            addView(ui.button("Sudah saya cek") {
+                RunHistory(context).alarm = null
+                renderHistory()
+            }, LinearLayout.LayoutParams(WRAP, WRAP))
+        }
+        return alarmCard
     }
 
     private fun noticeCard(): View {
@@ -414,9 +445,7 @@ class MainActivity : Activity() {
             addView(ui.divider())
 
             priceSwitch = Switch(context)
-            priceField = numberField(9, 16f) { text ->
-                update { it.copy(maxPrice = text.toLongOrNull()) }
-            }.apply {
+            priceField = numberField(9, 16f) { savePrice(it) }.apply {
                 hint = "wajib diisi"
                 setHintTextColor(ui.color(R.color.muted))
                 contentDescription = "Harga maksimum dalam rupiah"
@@ -429,12 +458,25 @@ class MainActivity : Activity() {
                     addView(
                         priceSwitch.apply { contentDescription = "Pakai harga maksimum" }.wired { on ->
                             update { it.copy(priceGuard = on) }
+                            savePrice(priceField.text.toString())
                         },
                         switchParams(),
                     )
                 },
                 full(),
             )
+            addView(ui.space(6))
+            seenInfo = ui.text("", 14f, bold = true)
+            addView(seenInfo, full())
+            seenActions = ui.row().apply {
+                sessionButton = ui.button("") { store.seen.session?.let { priceField.setText(it.toString()) } }
+                addView(sessionButton, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = ui.dp(8) })
+                addView(ui.button("Produk lain") {
+                    store.seen = SeenPrices()
+                    savePrice(priceField.text.toString())
+                }, LinearLayout.LayoutParams(WRAP, WRAP))
+            }
+            addView(seenActions, full().apply { topMargin = ui.dp(6) })
             addView(ui.space(6))
             priceInfo = ui.text("", 14f, ui.color(R.color.muted))
             addView(priceInfo, full())
@@ -467,6 +509,28 @@ class MainActivity : Activity() {
             }, full())
         }
         return historyCard
+    }
+
+    private fun aboutCard(): View = card("Tentang").apply {
+        addView(ui.text("Klik Otomatis ${DeviceInfo.version(context)}", 15f, bold = true), full())
+        addView(ui.space(8))
+        addView(ui.text("SHA-256 APK yang terpasang", 14f, ui.color(R.color.muted)), full())
+        val hash = ui.text("…", 14f).apply {
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        addView(hash, full())
+        Thread {
+            val value = DeviceInfo.apkHash(applicationContext)
+            handler.post { hash.text = value }
+        }.start()
+        addView(ui.space(8))
+        addView(ui.text(
+            "© 2026 Pura Hutama Putra. Kode sumber: github.com/Putra1996/Klik-otomatis\n\n" +
+                "Memuat Kotlin Standard Library dan JetBrains Annotations, © JetBrains s.r.o. dan kontributornya, lisensi " +
+                "Apache-2.0. Teks lisensinya ada di dalam APK, assets/Apache-2.0.txt.",
+            14f, ui.color(R.color.muted),
+        ), full())
     }
 
     private fun bottomBar(): View = ui.column().apply {
@@ -566,6 +630,17 @@ class MainActivity : Activity() {
         renderChoices()
     }
 
+    /**
+     * Batas yang tidak di bawah harga sekarang tidak disimpan selama sesinya belum mulai, karena harga normal akan
+     * lolos. Selama tidak tersimpan, Mulai menolak jalan.
+     */
+    private fun savePrice(text: String) {
+        val limit = text.toLongOrNull()
+        val guarded = settings.priceGuard && settings.stopOnCheckout && timeLeft() > 0
+        refusedPrice = limit?.takeIf { guarded && store.seen.refuses(it) }
+        update { it.copy(maxPrice = if (refusedPrice == null) limit else null) }
+    }
+
     private fun readTime() {
         val (h, m, s, ms) = timeFields.map { it.text.toString().toIntOrNull() ?: 0 }
         timeFields[0].markValid(h < 24)
@@ -609,7 +684,8 @@ class MainActivity : Activity() {
     }
 
     private fun copyReport() {
-        val report = DeviceInfo.describe(this) + "\n${syncText()}\n\nSetelan: $settings\n\n" + RunHistory(this).all().joinToString("\n\n")
+        val parts = listOfNotNull(DeviceInfo.describe(this) + "\n${syncText()}", "Setelan: $settings", "${store.seen}", store.lastCheck)
+        val report = (parts + RunHistory(this).all()).joinToString("\n\n")
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Laporan Klik Otomatis", report))
         Toast.makeText(this, "Laporan disalin. Tempel di chat.", Toast.LENGTH_SHORT).show()
     }
@@ -664,7 +740,7 @@ class MainActivity : Activity() {
         keywordField.setText(words.joinToString("\n"))
         buyField.setText(settings.buyKeywords.joinToString("\n"))
         priceSwitch.isChecked = settings.priceGuard
-        priceField.setText(settings.maxPrice?.toString().orEmpty())
+        priceField.setText((settings.maxPrice ?: refusedPrice)?.toString().orEmpty())
         store.notice.let {
             noticeText.text = it.orEmpty()
             noticeCard.visibility = if (it == null) View.GONE else View.VISIBLE
@@ -706,12 +782,25 @@ class MainActivity : Activity() {
                     "terbuka. Pilih variannya dulu, karena aplikasi ini hanya mengetuk tombol beli."
             false -> "Ketukan pembuka mati. Tanpa varian, ketukan itu membuka checkout sebelum sesi mulai dan sesinya terlewat."
         }
+        val seen = store.seen
+        seenInfo.text = when {
+            seen.normal == null -> "Harga sekarang: belum dibaca"
+            seen.total == null -> "Harga sekarang: ${PriceRules.format(seen.normal!!)}, belum termasuk ongkir"
+            else -> "Harga sekarang: " + listOfNotNull(seen.product, seen.total).joinToString(", total checkout ") { PriceRules.format(it) }
+        }
+        sessionButton.text = seen.session?.let { "Isi harga sesi ${PriceRules.format(it)}" }
+        sessionButton.visibility = if (seen.session == null) View.GONE else View.VISIBLE
+        seenActions.visibility = if (seen == SeenPrices()) View.GONE else View.VISIBLE
         val limit = settings.maxPrice
-        priceInfo.setTextColor(ui.color(if (settings.priceGuard) R.color.muted else R.color.warn))
+        val refused = refusedPrice
+        priceInfo.setTextColor(ui.color(if (refused != null) R.color.danger else if (settings.priceGuard) R.color.muted else R.color.warn))
         priceInfo.text = when {
+            refused != null -> "Tidak disimpan. ${seen.refusal(refused).orEmpty()}"
             !settings.priceGuard -> "Penjaga harga mati. Harga normal tidak akan ditandai."
             limit == null ->
-                "Isi harga flash sale ditambah ongkir. Jangan pakai harga yang tampil sekarang: sebelum sesi mulai itu masih harga normal."
+                "Isi harga flash sale ditambah ongkir. Harga sekarang masih harga normal, jadi batasnya harus di bawah itu. " +
+                    "Supaya diperiksa otomatis, buka produknya di Shopee dan ketuk Cek teks di panel."
+            limit == seen.session -> "${PriceRules.format(limit)} baru harga barangnya. Tambahkan ongkir dan biaya layanan."
             pageStage -> "${PriceRules.format(limit)}. Kalau total di halaman checkout melewati batas ini, panel berubah merah."
             else -> "${PriceRules.format(limit)}. Buat Pesanan hanya ditekan kalau totalnya terbaca dan tidak melewati batas ini."
         }
@@ -742,8 +831,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun timeLeft(): Long =
+        Schedule.toEpochNanos(settings.startAt) - (SyncManager.serverNow() ?: (System.currentTimeMillis() * NANOS_PER_MS))
+
     private fun renderSchedule() {
-        val left = Schedule.toEpochNanos(settings.startAt) - (SyncManager.serverNow() ?: (System.currentTimeMillis() * NANOS_PER_MS))
+        val left = timeLeft()
         val past = left <= 0
         scheduleInfo.setTextColor(ui.color(if (past) R.color.danger else R.color.ink))
         scheduleInfo.text = "${Schedule.format(settings.startAt)}\n" +
@@ -774,12 +866,27 @@ class MainActivity : Activity() {
     }
 
     private fun renderHistory() {
-        val entries = RunHistory(this).all()
+        val history = RunHistory(this)
+        val alarm = history.alarm
+        alarmCard.visibility = if (alarm == null) View.GONE else View.VISIBLE
+        if (alarm != null) {
+            // Baris pertama adalah jadwalnya; peringatannya sendiri mulai di baris kedua.
+            val lines = alarm.split('\n', limit = 3)
+            alarmTitle.text = lines.getOrElse(1) { "" }
+            alarmText.text = lines.getOrElse(2) { "" } + "\nJadwal: ${lines[0]}"
+        }
+        val entries = history.all()
         historyCard.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
         historyList.removeAllViews()
         entries.forEach { entry ->
             historyList.addView(ui.text(entry.substringBefore('\n'), 15f, bold = true))
-            historyList.addView(ui.text(entry.substringAfter('\n'), 14f, ui.color(R.color.muted)))
+            val detail = ui.text(entry.substringAfter('\n'), 14f, ui.color(R.color.muted))
+            if (history.isAlarm(entry)) {
+                detail.setTextColor(ui.color(R.color.panel_ink))
+                detail.background = ui.rounded(ui.color(R.color.panel_stop), 10)
+                detail.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+            }
+            historyList.addView(detail, full())
             historyList.addView(ui.space(12))
         }
     }

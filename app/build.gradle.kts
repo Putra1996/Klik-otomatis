@@ -13,8 +13,8 @@ android {
         applicationId = "id.klikotomatis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0-uji2"
+        versionCode = 102
+        versionName = "1.1.0-uji3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

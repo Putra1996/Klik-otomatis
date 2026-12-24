@@ -7,6 +7,7 @@ import id.klikotomatis.core.CheckoutStage
 import id.klikotomatis.core.ClickSettings
 import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.Schedule
+import id.klikotomatis.core.SeenPrices
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeParseException
@@ -64,6 +65,26 @@ class SettingsStore(context: Context) {
     var checkoutChecked: Boolean
         get() = prefs.getBoolean("checkout_terbaca", false)
         set(v) = prefs.edit().putBoolean("checkout_terbaca", v).apply()
+
+    /** Hasil Cek teks terakhir, ikut di Salin laporan. */
+    var lastCheck: String?
+        get() = prefs.getString("cek_teks", null)
+        set(v) = prefs.edit().putString("cek_teks", v).apply()
+
+    /** Harga yang terakhir terbaca di Shopee. Kosong kalau sudah lama. */
+    var seen: SeenPrices
+        get() {
+            fun read(key: String) = if (prefs.contains(key)) prefs.getLong(key, 0) else null
+            return SeenPrices(read("lihat_harga"), read("lihat_total"), read("lihat_sesi"), prefs.getLong("lihat_waktu", 0))
+                .freshAt(System.currentTimeMillis())
+        }
+        set(v) {
+            val e = prefs.edit().putLong("lihat_waktu", v.atMillis)
+            for ((key, price) in listOf("lihat_harga" to v.product, "lihat_total" to v.total, "lihat_sesi" to v.session)) {
+                if (price == null) e.remove(key) else e.putLong(key, price)
+            }
+            e.apply()
+        }
 
     var point: PointF?
         get() = if (prefs.contains("x")) PointF(prefs.getFloat("x", 0f), prefs.getFloat("y", 0f)) else null
