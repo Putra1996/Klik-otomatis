@@ -522,7 +522,7 @@ class MainActivity : Activity() {
         addView(hash, full())
         Thread {
             val value = DeviceInfo.apkHash(applicationContext)
-            handler.post { hash.text = value }
+            runOnUiThread { hash.text = value }
         }.start()
         addView(ui.space(8))
         addView(ui.text(
