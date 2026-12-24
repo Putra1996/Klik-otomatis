@@ -60,9 +60,8 @@ jobs:
       matrix:
         api: [29, 34, 36]
         ke: [1, 2, 3]
-        exclude: [{api: 34, ke: 2}, {api: 34, ke: 3}, {api: 36, ke: 2}, {api: 36, ke: 3}]
     env:
-      UJI: id.klikotomatis.AuditTest#k0_batasDibandingHargaSekarang,id.klikotomatis.AuditTest#k1_halamanPenghalang # SEMENTARA
+      UJI: id.klikotomatis.AuditTest#k1_halamanPenghalang # SEMENTARA
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

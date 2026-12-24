@@ -259,7 +259,10 @@ class PrecisionTestActivity : Activity() {
                 }
             }
             else -> if (++productClicks % sheetAfter == 0 && dialogs.isEmpty() && layers.isEmpty()) {
-                if (scene == Scene.BLOCKED) openBlocker() else openSheet()
+                if (scene == Scene.BLOCKED) {
+                    Thread.sleep(listOf(0L, 30L, 60L, 100L)[(putaran - 1) / 3 % 4]) // SEMENTARA
+                    openBlocker()
+                } else openSheet()
             }
         }
     }
@@ -360,8 +363,18 @@ class PrecisionTestActivity : Activity() {
 
     // ---- Menjalankan uji ----
 
+    private var putaran = 0 // SEMENTARA
     private fun runTest() {
         reset()
+        putaran++
+        if (putaran == 1) intent.getIntExtra("sibuk", 0).takeIf { it > 0 }?.let { ms ->
+            pad.post(object : Runnable {
+                override fun run() {
+                    Thread.sleep(ms.toLong())
+                    pad.postDelayed(this, 8)
+                }
+            })
+        }
         runButton.isEnabled = false
         if (series == null) seriesButton.isEnabled = false
         copyButton.visibility = View.GONE

@@ -115,12 +115,13 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
         val checked = if (pageChanged || patient) {
             clean >= tapEnd && clean >= holdUntil && now - clean <= FRESH
         } else {
-            clean >= tapEnd || now - tapEnd >= usualWait
+            clean >= tapEnd || now - tapEnd >= if (cara == 0) usualWait else STALL
         }
         return if (checked) null else Refusal.NOT_CHECKED_YET
     }
 
-    private companion object {
+    companion object {
+        @Volatile var cara = 0 // SEMENTARA
         const val NEVER = Long.MIN_VALUE
         const val SETTLE = 200 * NANOS_PER_MS
         const val ORDER_PAUSE = 1_500 * NANOS_PER_MS
