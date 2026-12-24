@@ -12,6 +12,9 @@ object CheckoutRules {
     )
     val BUY_KEYWORDS = listOf("Beli Sekarang", "Beli Dengan Voucher", "Beli")
     const val REMINDER = "Ingatkan"
+
+    /** Tombol di keranjang. Membuka halaman checkout, belum memesan. */
+    private const val CART = "Checkout"
     private const val MAX_EXTRA_CHARS = 24
     private val spaces = Regex("[\\s\\u00A0]+")
 
@@ -43,6 +46,10 @@ object CheckoutRules {
                 ' ' in w && text.length <= w.length + MAX_EXTRA_CHARS && text.startsWith("$w ", ignoreCase = true)
         }
     }
+
+    /** Tombol yang membuat pesanan, misalnya "Buat Pesanan". */
+    fun isOrderButton(nodeText: CharSequence?, pageKeywords: List<String>): Boolean =
+        isButton(nodeText, pageKeywords.filterNot { it.equals(CART, ignoreCase = true) })
 
     /** Tombol sebelum sesi dimulai. Mengetuknya hanya memasang pengingat. */
     fun isReminder(nodeText: CharSequence?): Boolean {

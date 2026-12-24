@@ -168,14 +168,15 @@ class ScreenWatcher(
     }
 
     /** Di Android 13+ akar layar bisa diambil tanpa ikut menyalin puluhan elemen di bawahnya. */
-    private fun activeRoot(): AccessibilityNodeInfo? =
-        if (service.pretendUnreadable) {
-            null
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            service.getRootInActiveWindow(0)
-        } else {
-            service.rootInActiveWindow
+    private fun activeRoot(): AccessibilityNodeInfo? = try {
+        when {
+            service.pretendUnreadable -> null
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> service.getRootInActiveWindow(0)
+            else -> service.rootInActiveWindow
         }
+    } catch (_: RuntimeException) {
+        null // layanannya sedang dimatikan
+    }
 
     private fun watch() {
         while (active && !tapped) LockSupport.parkNanos(20 * NANOS_PER_MS)
@@ -264,6 +265,7 @@ class ScreenWatcher(
             is Pick.Tap -> target.spot = pick.spot
             is Pick.Unsure -> target.spot = decide(pick) ?: return Hold.MANY_BUY_BUTTONS
         }
+        guard.orderNext = buttons.any { target.spot in it && CheckoutRules.isOrderButton(it.text, settings.pageKeywords) }
         if (!priceGuarded || buttons.none { CheckoutRules.isButton(it.text, settings.pageKeywords) }) return null
         val now = PriceRules.findTotal(ScreenReader.allTexts(root)) ?: return Hold.PRICE_UNKNOWN
         total = now

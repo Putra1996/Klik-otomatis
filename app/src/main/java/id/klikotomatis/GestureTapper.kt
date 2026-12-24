@@ -37,18 +37,20 @@ class GestureTapper(
         }
         val finished = CountDownLatch(1)
         var completed = false
-        val accepted = service.dispatchGesture(
-            gesture,
-            object : AccessibilityService.GestureResultCallback() {
-                override fun onCompleted(description: GestureDescription?) {
-                    completed = true
-                    finished.countDown()
-                }
+        val callback = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(description: GestureDescription?) {
+                completed = true
+                finished.countDown()
+            }
 
-                override fun onCancelled(description: GestureDescription?) = finished.countDown()
-            },
-            null,
-        )
+            override fun onCancelled(description: GestureDescription?) = finished.countDown()
+        }
+        val accepted = try {
+            service.dispatchGesture(gesture, callback, null)
+        } catch (_: RuntimeException) {
+            // Android 10 melempar NullPointerException kalau layanannya dimatikan tepat saat ini.
+            false
+        }
         if (!accepted) return TapResult.REJECTED
         if (!finished.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) return TapResult.TIMEOUT
         return if (completed) TapResult.COMPLETED else TapResult.CANCELLED

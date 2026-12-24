@@ -24,6 +24,8 @@ class SettingsTest {
         assertTrue(CheckoutRules.isReminder("Ingatkan Saya"))
         assertFalse(CheckoutRules.isReminder("Beli Sekarang"))
         assertEquals(listOf("Beli"), CheckoutRules.searchTerms(words))
+        assertTrue(CheckoutRules.isOrderButton("Buat Pesanan", CheckoutRules.PAGE_KEYWORDS))
+        assertFalse(CheckoutRules.isOrderButton("Checkout", CheckoutRules.PAGE_KEYWORDS), "tombol keranjang belum memesan")
     }
 
     @Test

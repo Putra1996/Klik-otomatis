@@ -30,11 +30,18 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     /** Sejak saat ini pemeriksa layar sebaiknya diam sampai klik pertama terkirim. */
     @Volatile var quietFrom = Long.MAX_VALUE - QUIET_MAX
 
+    /**
+     * Ketukan berikutnya mengenai "Buat Pesanan". Sesudahnya ada jeda panjang: tanda pesanan berhasil bisa
+     * muncul belakangan, dan ketukan kedua bisa berarti pesanan kedua.
+     */
+    @Volatile var orderNext = false
+
     /** Dipanggil setelah tiap ketukan, untuk membangunkan pemeriksa layar. */
     @Volatile var onTapDone: () -> Unit = {}
 
     fun tapDone(now: Long) {
         lastTapEnd = now
+        if (orderNext) holdUntil = maxOf(holdUntil, now + ORDER_PAUSE)
         onTapDone()
     }
 
@@ -67,7 +74,8 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     fun windowChanged(now: Long) {
         if (!strict) return
         pageChanged = true
-        holdUntil = now + SETTLE
+        // Kotak "memproses" yang muncul lalu hilang tidak boleh memperpendek jeda sesudah memesan.
+        holdUntil = if (orderNext) maxOf(holdUntil, now + SETTLE) else now + SETTLE
     }
 
     /** Tahan sejak sebelum ketukan pertama, misalnya selama tombolnya masih "Ingatkan Saya". */
@@ -115,6 +123,7 @@ class ScreenGuard(val strict: Boolean, gapNanos: Long, private val patient: Bool
     private companion object {
         const val NEVER = Long.MIN_VALUE
         const val SETTLE = 200 * NANOS_PER_MS
+        const val ORDER_PAUSE = 1_500 * NANOS_PER_MS
         const val FRESH = 150 * NANOS_PER_MS
         const val STALL = 120 * NANOS_PER_MS
         const val STALL_MAX = 2_000 * NANOS_PER_MS

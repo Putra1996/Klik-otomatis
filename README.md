@@ -2,7 +2,7 @@
 
 Aplikasi Android untuk mengetuk satu tombol secara otomatis pada waktu yang ditentukan sampai milidetik, mengikuti jam server Shopee. Tanpa iklan, tanpa akun, tanpa pelacakan. Android 8.0 ke atas.
 
-Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah.
+Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah dan bukan fork Klick'r. Komponen pihak ketiga ada di [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Fitur
 
@@ -11,9 +11,9 @@ Ini aplikasi baru yang ditulis dari nol, bukan aplikasi Play Store yang diubah.
 - **Kecepatan klik** 20–1000 ms. Pilihan cepat 30, 40, 50, dan 100 ms.
 - **Berhenti otomatis** di aturan yang terpenuhi lebih dulu: durasi, jumlah klik, atau produk ter-checkout.
 - **Mengikuti tombol beli** kalau letaknya pindah di lembar pilihan varian.
-- **Harga maksimum**: total di halaman checkout dibaca dan dibandingkan dengan batas Anda.
+- **Penjaga harga**, menyala sejak awal: total di halaman checkout dibaca dan dibandingkan dengan batas Anda. **Mulai** menolak jalan sampai batasnya diisi.
 - **Rem lain**: tombol STOP, tombol volume (hanya saat klik berjalan), menyentuh layar, pindah aplikasi, layar mati, dan batas pengaman 30 detik.
-- **Pengawas**: notifikasi berbunyi kalau Android menghentikan layanan saat jadwal terpasang.
+- **Pengawas**: notifikasi berbunyi kalau Android menghentikan layanan saat jadwal terpasang. Run yang terputus dicatat "RUN GAGAL" di Riwayat beserta alasannya.
 - **Uji presisi** di HP sendiri, sekali atau 20 kali, termasuk tiruan alur beli sampai halaman checkout.
 
 ## Memasang
@@ -31,32 +31,41 @@ Hash itu dicetak ulang di setiap proses Actions. APK dari kode yang sama selalu 
 
 ## Urutan uji sebelum flash sale sungguhan
 
-1. **Pasang** dan selesaikan kartu "Sebelum dipakai".
-2. **Cek teks** di halaman checkout Shopee yang asli, tanpa memesan. Yang harus terbaca: `Checkout: "Buat Pesanan"` dan `Total: Rp…`. Kalau "Buat Pesanan" tidak terbaca, jangan lanjut ke flash sale: klik tidak akan berhenti karena checkout.
-3. Ketuk **Cek teks** juga di halaman produk, dengan penanda di tombol beli. Kalau teks tombolnya berbeda dari daftar, tambahkan di **Teks tombol beli**. Kata tunggal harus persis sama; frasa boleh diikuti teks lain.
-4. **Uji 20 kali** di layar uji presisi. Kalau p95 klik pertama di atas 15 ms, atau p95 jeda jauh di atas setelan Anda, pakai jeda 50 ms.
-5. Coba satu barang murah dengan harga normal, sampai halaman checkout.
-6. Coba satu barang flash sale murah.
-7. Baru barang yang benar-benar diincar.
+Belum satu pun langkah ini pernah dijalankan di HP fisik. Jangan pakai untuk barang incaran sebelum nomor 1–6 lulus di HP Anda.
 
-Tombol **Salin laporan** di bagian Riwayat menyalin versi Android, model HP, setelan, dan hasil terakhir.
+1. **Pasang** dan selesaikan kartu "Sebelum dipakai". Lalu ketuk **Cek teks** di halaman checkout Shopee yang asli, tanpa memesan. Yang harus terbaca: `Checkout: "Buat Pesanan"` dan `Total: Rp…`. Kalau "Buat Pesanan" tidak terbaca, berhenti di sini. Ketuk **Cek teks** juga di halaman produk dengan penanda di tombol beli; kalau teks tombolnya berbeda, tambahkan di **Teks tombol beli**.
+2. **Uji 20 kali** di layar uji presisi. Kalau p95 klik pertama di atas 15 ms, atau p99 jeda lebih dari dua kali setelan Anda, pakai jeda 50 ms.
+3. **Penjaga harga.** Isi batas *di bawah* total barang murah berharga normal, lalu jalankan. Klik harus berhenti di halaman checkout dan panel harus merah.
+4. **Kondisi ragu.** Saat klik berjalan di produk bervarian, tutup lembar varian lalu buka lagi. Klik harus ditahan lalu lanjut. Menyentuh layar bisa menghentikan klik; kalau begitu, pakai sakelar **Tiru alur beli** di layar uji.
+5. **Layanan mati.** Saat klik berjalan, matikan layanan aksesibilitas. Klik harus berhenti dan Riwayat harus menulis "RUN GAGAL" dengan alasannya.
+6. **Salin hasil** dan **Salin laporan**, lalu simpan. Isinya median, p95, p99, nilai terburuk, model HP, dan versi Android.
+7. Coba satu barang flash sale murah. Untuk barang bervarian, lihat apakah ketukan pembuka hanya membuka lembar varian, bukan langsung checkout.
+8. Baru barang yang benar-benar diincar.
 
 ## Memakai saat flash sale
 
-1. Atur waktu, kecepatan, aturan berhenti, dan harga maksimum.
-2. Ketuk **Buka panel di Shopee**, lalu buka halaman produknya.
+1. Atur waktu, kecepatan, dan aturan berhenti. Dua hal wajib dijawab untuk tiap produk: **harga maksimum** dan **punya varian atau tidak**.
+2. Ketuk **Buka panel di Shopee**, lalu buka halaman produknya. Kalau ada varian, pilih dulu warna dan ukurannya: aplikasi ini hanya mengetuk tombol beli.
 3. Seret penanda merah ke tombol **Beli Sekarang**. Tombol "Ingatkan Saya" juga boleh: aplikasi menunggu sampai berubah jadi tombol beli.
 4. Ketuk **Mulai** paling lambat 6 detik sebelum waktunya; lebih baik 2 menit supaya jam sempat disinkronkan ulang. Biarkan layar menyala dan jangan disentuh.
-5. Saat halaman checkout terbuka, klik berhenti dan panel menampilkan totalnya. Panel merah berarti harganya melewati batas. Periksa juga variannya, lalu tekan **Buat Pesanan** sendiri.
+5. Saat halaman checkout terbuka, klik berhenti dan panel menampilkan totalnya. Panel merah berarti harganya melewati batas: jangan beli. Periksa juga variannya, lalu tekan **Buat Pesanan** sendiri.
 
 ### Jam flash sale atau waktu klik manual?
 
 - **Jam flash sale** (bawaan): isi jam mulainya persis, misalnya `12:00:00.000`. Klik dimajukan setengah ping supaya permintaan tiba di server tepat pada jamnya.
 - **Waktu klik manual**: klik pertama mendarat persis di waktu yang diisi, misalnya `11:59:59.858`. Dengan jeda 40 ms, klik jatuh di .858, .898, .938, .978, lalu 12:00:00.018. Klik sebelum pukul 12 bisa membuka halaman beli dengan harga normal.
 
+### Mengisi harga maksimum
+
+Isi **harga flash sale ditambah ongkir dan biaya layanan**, bukan harga yang tampil sekarang. Sebelum sesi mulai yang tampil masih harga normal, jadi batas "harga sekarang + 5%" justru meloloskan harga normal. Cara memeriksanya: **Cek teks** di halaman checkout sebelum sesi harus menulis "ditolak batas", bukan "LOLOS batas".
+
 ### Ketukan pembuka
 
-Satu ketukan 800 ms sebelum klik utama, supaya lembar pilihan varian sudah terbuka saat jam mulai. Bawaannya mati. Nyalakan hanya untuk produk yang punya varian: tanpa varian, ketukan itu bisa langsung membuka checkout sebelum harga flash sale berlaku.
+Kalau Anda memilih **Punya varian**, satu ketukan dikirim 800 ms sebelum klik utama supaya lembar varian sudah terbuka saat jam mulai. Kalau **Tanpa varian**, ketukan itu tidak dikirim: ia akan membuka checkout sebelum sesi mulai, klik berhenti di sana, dan sesinya terlewat. Penjaga harga mencegah salah bayar, tapi tidak mengembalikan waktu yang hilang.
+
+### Memperbarui dari versi lama
+
+Setelan lama disesuaikan sekali: penjaga harga dinyalakan, dan jadwal seperti `11:59:59.858` menjadi `12:00:00.000` dalam mode Jam flash sale. Perubahannya ditampilkan di layar utama. Pilihan Anda sesudah itu tidak diubah lagi.
 
 ## Pengaman checkout
 
@@ -64,9 +73,11 @@ Satu ketukan 800 ms sebelum klik utama, supaya lembar pilihan varian sudah terbu
 
 - Layar diperiksa di antara dua ketukan, dan klik berhenti begitu kata kunci checkout terlihat.
 - Di halaman baru, ketukan hanya dilanjutkan kalau tombol beli terlihat. Halaman yang masih memuat tidak diketuk.
-- Titik klik hanya dipindah kalau pilihannya jelas: tepat satu tombol beli baru, selebar minimal 30% layar. Kalau meragukan, klik ditahan dan panel menampilkan alasannya.
+- Titik klik dipindah ke tombol beli baru yang selebar minimal 30% layar. Kalau ada beberapa, klik ditahan 400 ms, lalu yang terdekat dengan target terakhir dipakai dan dicatat di Riwayat. Di mode Pesanan dibuat pilihan seperti ini tidak ditebak.
+- Kalau tidak ada tombol beli sama sekali, klik ditahan sampai tombolnya muncul. Penahanan ini sengaja tanpa batas waktu: saat dicoba melanjutkan setelah 400 ms, 15 dari 36 run di emulator menekan "Buat Pesanan" tanpa izin. Panel menampilkan lamanya dan alasannya, jadi Anda bisa mengambil alih.
+- Kalau layarnya tidak bisa dibaca, klik ditahan sejak pembacaan pertama yang gagal. Setelah tiga kali berturut-turut selama satu detik, run dihentikan dan ditandai gagal.
 
-Mode **Pesanan dibuat** terus mengetuk sampai pesanan jadi, termasuk menekan "Buat Pesanan". Mode ini wajib memakai harga maksimum: "Buat Pesanan" hanya ditekan kalau totalnya terbaca dan tidak melewati batas.
+Mode **Halaman checkout terbuka** (bawaan) tidak pernah sengaja menekan "Buat Pesanan": itu bagian Anda. Mode **Pesanan dibuat** terus mengetuk sampai pesanan jadi, termasuk menekan "Buat Pesanan". Mode ini wajib memakai harga maksimum: "Buat Pesanan" hanya ditekan kalau totalnya terbaca dan tidak melewati batas.
 
 ## Hasil audit
 

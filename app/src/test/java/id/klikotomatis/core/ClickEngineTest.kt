@@ -280,6 +280,26 @@ class ClickEngineTest {
     }
 
     @Test
+    fun `Buat Pesanan tidak ditekan dua kali beruntun`() {
+        val g = ScreenGuard(strict = true, gapNanos = ms(40), patient = true).apply { orderNext = true }
+        assertTrue(g.mayTap(ms(100)))
+        g.tapDone(ms(110))
+        // Pemeriksaan sesudah ketukan bisa belum melihat "Pesanan Berhasil".
+        g.probeStarted(ms(112))
+        g.probeEnded(clean = true)
+        assertFalse(g.mayTap(ms(150)))
+        g.windowChanged(ms(200)) // kotak "memproses" muncul lalu hilang
+        g.probeStarted(ms(410))
+        g.probeEnded(clean = true)
+        assertFalse(g.mayTap(ms(420)))
+        assertFalse(g.mayTap(ms(1_609)))
+        assertFalse(g.mayTap(ms(1_615)), "layar harus diperiksa lagi sesudah jeda")
+        g.probeStarted(ms(1_620))
+        g.probeEnded(clean = true)
+        assertTrue(g.mayTap(ms(1_630)), "ketukan pertama bisa saja tidak masuk, jadi boleh dicoba lagi")
+    }
+
+    @Test
     fun `lembar varian yang sudah diperiksa diketuk tepat waktu walau ada pemeriksaan berjalan`() {
         val g = ScreenGuard(strict = true, gapNanos = ms(40)).apply { quietFrom = ms(900) }
         g.tapDone(ms(200)) // ketukan pembuka

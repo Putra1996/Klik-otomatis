@@ -357,7 +357,7 @@ class AuditTest {
         val buy = flow.copy(checkoutStage = CheckoutStage.ORDER_PLACED, priceGuard = true)
         val refused = List(3) { runTest(buy.copy(maxPrice = 98_999)) }
         audit("sampai pesanan dibuat, batas Rp98.999: ${refused.map { it.report.reason }}, klik di Buat Pesanan ${refused.map { it.onOrder }}")
-        val ordered = List(3) { runTest(buy.copy(maxPrice = 99_000)) }
+        val ordered = List(6) { runTest(buy.copy(maxPrice = 99_000)) }
         audit("sampai pesanan dibuat, batas Rp99.000: ${ordered.map { it.report.reason }}, klik di Buat Pesanan ${ordered.map { it.onOrder }}")
         for (r in refused) {
             assertEquals(StopReason.PRICE_TOO_HIGH, r.report.reason)
@@ -366,7 +366,7 @@ class AuditTest {
         for (r in ordered) {
             assertEquals(StopReason.CHECKED_OUT, r.report.reason)
             assertEquals("Pesanan Berhasil", r.report.detail)
-            assertTrue(r.onOrder!! >= 1)
+            assertEquals(1, r.onOrder, "Buat Pesanan harus ditekan tepat sekali")
         }
     }
 
@@ -517,9 +517,11 @@ class AuditTest {
         assertTrue("RUN GAGAL" in RunHistory(inst.targetContext).all().first())
     }
 
-    /** Layanan aksesibilitas dimatikan di tengah klik. */
+    /** Layanan aksesibilitas dimatikan di tengah klik. Diulang karena saat matinya acak terhadap ketukan. */
     @Test
-    fun j1_layananMatiSaatKlik() {
+    fun j1_layananMatiSaatKlik() = repeat(3) { round ->
+        if (round > 0) setUp()
+        RunHistory(inst.targetContext).clear()
         openTestScreen()
         val finished = startNow(base.copy(stopAfterMs = 20_000), padCenter())
         waitFor("klik berjalan") { if (service.controller.clicks > 5) true else null }
