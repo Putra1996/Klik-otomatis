@@ -778,7 +778,7 @@ class AuditTest {
     @Test
     fun k1_halamanPenghalang() {
         openTestScreen(Scene.BLOCKED)
-        val runs = List(3) { runTest(base.copy(stopAfterMs = 10_000)) }
+        val runs = List(40) { runTest(base.copy(stopAfterMs = 10_000)) }
         val history = RunHistory(inst.targetContext).all().first()
         audit("halaman pemeriksaan keamanan: ${runs.map { it.report.reason }.distinct()}, klik di halaman itu ${runs.map { it.onWrong }}, " +
             "ditahan ${runs.map { it.report.longestHoldMs }} ms. Riwayat: ${history.replace('\n', ' ')}")

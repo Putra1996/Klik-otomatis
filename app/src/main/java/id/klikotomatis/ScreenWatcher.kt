@@ -69,6 +69,7 @@ class ScreenWatcher(
     private var baseline = Baseline(null, NO_WINDOW, emptySet(), null, TargetPicker(original, emptyList(), null, screenWidth))
     private var overLimitSince = 0L
     private var nextBlockerCheck = 0L
+    private var lastTrace = 0L
     private val blind = BlindWatch()
     val holds = HoldTimer()
 
@@ -272,6 +273,8 @@ class ScreenWatcher(
                 guard.probeEnded(clean = hold == null && changes == windowChanges, blocked = hold != null)
             }
             val took = androidClock.now() - started
+            if (took > 100 * NANOS_PER_MS || started - lastTrace > 150 * NANOS_PER_MS) android.util.Log.i("JEJAK", "lambat: baca ${took / 1_000_000} ms, sejak bacaan lalu ${(started - lastTrace) / 1_000_000} ms, hold=$hold jendela=${root?.windowId}")
+            lastTrace = androidClock.now()
             synchronized(probeTimes) { probeTimes += took }
             // Dibangunkan lebih awal oleh ketukan berikutnya atau halaman baru.
             LockSupport.parkNanos(maxOf(if (hold != null && root != null) POLL_HELD else POLL, took))
@@ -319,7 +322,17 @@ class ScreenWatcher(
         val now = androidClock.now()
         if (now < nextBlockerCheck) return null
         nextBlockerCheck = now + BLOCKER_EVERY
-        return BlockerRules.find(ScreenReader.allTexts(root))
+        // SEMENTARA: jejak
+        val texts = ScreenReader.allTexts(root)
+        val t1 = androidClock.now()
+        val direct = root.findAccessibilityNodeInfosByText("Pemeriksaan Keamanan").orEmpty().map { it.isVisibleToUser }
+        val t2 = androidClock.now()
+        val kids = root.childCount
+        val fresh = root.refresh()
+        val again = ScreenReader.allTexts(root)
+        val t3 = androidClock.now()
+        android.util.Log.i("JEJAK", "blokir ditahan=${holds.heldAt(now) / 1_000_000} jendela=${root.windowId} anak=$kids->${root.childCount} cache=${texts.map { it.text }} (${(t1 - now) / 1000} us) langsung=$direct (${(t2 - t1) / 1000} us) segar=$fresh ${again.map { it.text }} (${(t3 - t2) / 1000} us)")
+        return BlockerRules.find(texts)
     }
 
     /** Potongan harga bisa baru masuk sesaat setelah halaman tampil, jadi jangan menyerah di bacaan pertama. */
