@@ -18,7 +18,6 @@ class ClickerService : AccessibilityService() {
     /** Dipakai audit untuk meniru layar yang tiba-tiba tidak terbaca. */
     @Volatile
     internal var pretendUnreadable = false
-    @Volatile internal var blindAfterMs: Long? = null // EKSPERIMEN
 
     override fun onServiceConnected() {
         controller = RunController(this)

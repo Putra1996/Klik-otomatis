@@ -20,6 +20,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import id.klikotomatis.RunController.Phase
+import id.klikotomatis.core.ClickSettings
 import id.klikotomatis.core.NANOS_PER_MS
 import id.klikotomatis.core.PriceRules
 import id.klikotomatis.core.Schedule
@@ -50,6 +51,9 @@ class OverlayPanel(private val service: ClickerService) {
     internal val statusText: String get() = status.text.toString()
     private var alarmShown = false
 
+    /** Batas harga dan varian dari jadwal yang sedang terpasang. */
+    private var armedProduct = ""
+
     @Volatile
     private var shownAt = 0L
 
@@ -67,7 +71,7 @@ class OverlayPanel(private val service: ClickerService) {
     private val clock = ui.digits("--:--:--.---", 22f, ui.color(R.color.panel_ink))
     private val status = ui.text("", 13f, ui.color(R.color.panel_muted)).apply { maxLines = 6 }
     private val header = ui.row()
-    private val startButton = panelButton("Mulai", R.color.panel_accent) { start(immediate = false) }
+    internal val startButton = panelButton("Mulai", R.color.panel_accent) { start(immediate = false) }
     private val nowButton = panelButton("Langsung", R.color.panel_button) { start(immediate = true) }
     internal val checkButton = panelButton("Cek teks", R.color.panel_button) { checkText() }
     private val stopButton = panelButton("Batal", R.color.panel_stop) {}
@@ -294,8 +298,10 @@ class OverlayPanel(private val service: ClickerService) {
     private fun start(immediate: Boolean) {
         val point = targetPoint()
         store.point = point
-        message = controller.start(store.load(), point, immediate)
+        val settings = store.load()
+        message = controller.start(settings, point, immediate)
         if (message == null) {
+            armedProduct = productText(settings)
             // Penanda tetap terlihat selama menunggu, tapi tidak bisa tergeser tanpa sengaja.
             markerParams.flags = markerParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             if (markerShown) windows.updateViewLayout(marker, markerParams)
@@ -377,7 +383,7 @@ class OverlayPanel(private val service: ClickerService) {
                 val head = if (at == null || time == null) {
                     "Bersiap…"
                 } else {
-                    "Mulai ${Schedule.formatClock(at)}\n${Schedule.formatRemaining(at - time.serverNanos(now))} lagi"
+                    "Mulai ${Schedule.formatClock(at)}\n${Schedule.formatRemaining(at - time.serverNanos(now))} lagi$armedProduct"
                 }
                 controller.note?.let { "$head\n$it" } ?: head
             }
@@ -390,7 +396,11 @@ class OverlayPanel(private val service: ClickerService) {
 
     private fun idleText(): String {
         val s = store.load()
-        // Harga dan varian berbeda tiap produk, jadi ditampilkan supaya sisa produk sebelumnya ketahuan.
+        return "Jadwal ${Schedule.format(s.startAt)}${productText(s)}\nSeret penanda ke tombol, lalu Mulai. ${syncText()}"
+    }
+
+    /** Harga dan varian berbeda tiap produk, jadi ditampilkan supaya sisa produk sebelumnya ketahuan. */
+    private fun productText(s: ClickSettings): String {
         val limit = when {
             !s.stopOnCheckout -> "Tanpa deteksi checkout"
             !s.priceGuard -> "Penjaga harga mati"
@@ -402,7 +412,7 @@ class OverlayPanel(private val service: ClickerService) {
             true -> "punya varian"
             false -> "tanpa varian"
         }
-        return "Jadwal ${Schedule.format(s.startAt)}\n$limit, $variants\nSeret penanda ke tombol, lalu Mulai. ${syncText()}"
+        return "\n$limit, $variants"
     }
 
     private fun View.show(yes: Boolean) {

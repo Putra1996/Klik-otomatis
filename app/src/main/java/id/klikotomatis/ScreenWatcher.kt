@@ -37,7 +37,8 @@ class Baseline(
  *
  * Di halaman baru ketukan hanya dilanjutkan kalau tombol beli terlihat. "Tidak ada tanda checkout" saja
  * tidak cukup: halaman checkout yang sedang dimuat juga begitu, lalu "Buat Pesanan" muncul tepat saat
- * ketukan berikutnya mendarat.
+ * ketukan berikutnya mendarat. Pernah dicoba melanjutkan ke target terakhir setelah ditahan 400 ms: di
+ * emulator, 15 dari 36 run menekan "Buat Pesanan". Jadi penahanan ini sengaja tanpa batas waktu sendiri.
  */
 class ScreenWatcher(
     private val service: ClickerService,
@@ -237,8 +238,7 @@ class ScreenWatcher(
             } else {
                 blind.readable()
                 hold = if (guard.strict) aim(root, sameWindow = root.windowId == home) else null
-                val heldFor = holds.update(hold, androidClock.now())
-                if (hold == Hold.NO_BUY_BUTTON && service.blindAfterMs?.let { heldFor >= it * NANOS_PER_MS } == true) hold = null // EKSPERIMEN
+                holds.update(hold, androidClock.now())
                 if (hold == Hold.PRICE_TOO_HIGH && overLimitFor(OVER_LIMIT_CONFIRM)) {
                     signals.requestStop(StopReason.PRICE_TOO_HIGH)
                     return

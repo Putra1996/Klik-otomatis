@@ -55,8 +55,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write # SEMENTARA: untuk mengekspor APK dan tangkapan layar
-    env:
-      UJI: "id.klikotomatis.AuditTest#e4_hargaMaksimum,id.klikotomatis.AuditTest#e7_cekTeks,id.klikotomatis.AuditTest#e9_lembarTertutupLaluTerbukaLagi,id.klikotomatis.AuditTest#e91_duaTombolBeli,id.klikotomatis.AuditTest#i0_setelanLama,id.klikotomatis.AuditTest#i_tampilan,id.klikotomatis.AuditTest#j0_layarTidakTerbacaSaatKlik,id.klikotomatis.AuditTest#j1_layananMatiSaatKlik,id.klikotomatis.AuditTest#j_layananDimatikan,id.klikotomatis.AuditTest#z_eksperimenKetukButa"
     strategy:
       fail-fast: false
       matrix:

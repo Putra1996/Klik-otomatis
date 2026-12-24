@@ -312,7 +312,7 @@ class AuditTest {
         val finished = startNow(settings, PointF(at.exactCenterX(), at.exactCenterY()))
         val r = waitFor("berhenti di halaman baru", 40_000) { finished() }
         if (r.reason != StopReason.CHECKED_OUT) logWhatServiceSees("setelah berhenti", HOTSPOT.first())
-        audit("aplikasi Setelan: halaman baru terdeteksi (${r.detail}) setelah ${r.clicks} klik, ${r.reason}, periksa layar %.1f ms".format(r.probeMs))
+        audit("aplikasi Setelan: halaman baru terdeteksi (${r.detail}) setelah ${r.clicks} klik, ${r.reason}, periksa layar %.1f ms, layar tidak terbaca %.1f ms".format(r.probeMs, r.unreadableMs))
         screenshot("aplikasi-lain")
         assertEquals(StopReason.CHECKED_OUT, r.reason)
         assertTrue(HOTSPOT.any { node(it) != null }, "ketukan tidak boleh menembus halaman yang terdeteksi")
@@ -567,19 +567,31 @@ class AuditTest {
         assertNull(v110.notice)
     }
 
-    /** EKSPERIMEN: usul "tahan 400 ms, lalu lanjut ketuk target terakhir" saat tidak ada tombol beli. */
+    /** Tombol Mulai di panel menolak sampai harga dan varian dijawab, lalu menampilkan jawabannya selama menunggu. */
     @Test
-    fun z_eksperimenKetukButa() {
-        openTestScreen(Scene.SAME_SPOT)
-        for (limit in listOf(400L, null)) {
-            service.blindAfterMs = limit
-            val runs = try {
-                List(12) { runTest(base.copy(gapMs = 40, stopAfterMs = 10_000)) }
-            } finally {
-                service.blindAfterMs = null
-            }
-            audit("EKSPERIMEN lanjut buta setelah $limit ms: klik di Buat Pesanan ${runs.map { it.onOrder }}, ${runs.map { it.report.reason }.distinct()}")
+    fun i1_mulaiMenungguHargaDanVarian() {
+        openTestScreen()
+        inst.targetContext.getSharedPreferences("setelan", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = SettingsStore(inst.targetContext)
+        fun pressStart(): String {
+            onMain { service.panel.show(); service.panel.startButton.performClick() }
+            Thread.sleep(300)
+            return onMain { service.panel.statusText }
         }
+        val s = store.load().copy(startAt = Schedule.fromEpochNanos(SyncManager.serverNow()!! + 3_600 * NANOS_PER_SEC))
+        store.save(s)
+        val noPrice = pressStart()
+        store.save(s.copy(maxPrice = 50_000))
+        val noVariant = pressStart()
+        assertEquals(RunController.Phase.IDLE, service.controller.phase)
+        store.save(s.copy(maxPrice = 50_000, hasVariants = true))
+        val armed = pressStart()
+        assertEquals(RunController.Phase.ARMED, service.controller.phase)
+        screenshot("menunggu")
+        audit("Mulai tanpa harga: \"$noPrice\" | tanpa jawaban varian: \"$noVariant\" | lengkap: \"${armed.replace('\n', ' ')}\"")
+        assertTrue("harga maksimum" in noPrice)
+        assertTrue("varian" in noVariant)
+        assertTrue("Batas Rp50.000, punya varian" in armed)
     }
 
     /** Layanan dimatikan saat jadwal terpasang, lalu alarm sistem yang memeriksanya tanpa layanan. */
