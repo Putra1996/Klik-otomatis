@@ -27,7 +27,7 @@ Di HP Xiaomi, Oppo, Vivo, Realme, dan sejenisnya, izinkan juga mulai otomatis da
 
 | Versi | Kode versi | Commit | SHA-256 APK |
 |---|---|---|---|
-| **1.1.0-uji3** | 102 | `1211135` | `d46c31f1454eabb9fcc2ca4636187073bccae00f473de4dc6835c4b50ceba88f` |
+| **1.1.0-uji3** | 102 | `39d16e9` | `39871a834b94e4bb834a71b7e35e9932cdf32705f75b67f33a05342d5c76a330` |
 | 1.1.0-uji2 | 2 | `66fc837` | `ac4e6355a9c3f841549eb4c247748dd296e965d40ab4dae9acf2e95afdbe1e35` |
 | 1.1.0 | 2 | `d61411e` | `e6dd0d15deaf46f04f4964dad90117e71bf9cebee7448d0bcc9b97241d5a0546` |
 
@@ -85,7 +85,7 @@ Setelan lama disesuaikan sekali: penjaga harga dinyalakan, dan jadwal seperti `1
 
 "Beli Sekarang" dan "Buat Pesanan" bisa berada di titik yang sama, jadi:
 
-- Layar diperiksa di antara dua ketukan, dan klik berhenti begitu kata kunci checkout terlihat.
+- Ketukan berikutnya baru dikirim setelah layar diperiksa ulang *sesudah* ketukan sebelumnya, dan klik berhenti begitu kata kunci checkout terlihat. Kalau aplikasinya lama menjawab, klik ikut melambat: ia mungkin sedang membuka halaman baru.
 - Di halaman baru, ketukan hanya dilanjutkan kalau tombol beli terlihat. Halaman yang masih memuat tidak diketuk.
 - Titik klik dipindah ke tombol beli baru yang selebar minimal 30% layar. Kalau ada beberapa, klik ditahan 400 ms, lalu yang terdekat dengan target terakhir dipakai dan dicatat di Riwayat. Di mode Pesanan dibuat pilihan seperti ini tidak ditebak.
 - Kalau tidak ada tombol beli sama sekali, klik ditahan sampai tombolnya muncul, paling lama sampai batas durasi (bawaan 5 detik), lalu dicatat "RUN GAGAL". Saat dicoba melanjutkan setelah 400 ms, 15 dari 36 run di emulator menekan "Buat Pesanan" tanpa izin.
@@ -101,30 +101,42 @@ Setiap perubahan diuji otomatis dengan APK rilis di emulator Android 10, 14, dan
 
 | | Hasil |
 |---|---|
-| Jam server | ±1,9–8,9 ms menurut NTP. **Dari Shopee sendiri hanya bisa dipastikan ±0,1 detik** |
-| Klik pertama diterima dibanding jadwal, terhadap jam di atas (300 jadwal) | median 0,8–1,2 ms, p95 2,3–3,5 ms, p99 3,4–4,7 ms, terburuk 6,1 ms (22,1 ms di putaran lain) |
-| Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,0–30,5 / 40,0–40,1 / 50,0–50,1 ms |
-| Jeda 30 / 40 / 50 ms, p95 | 32,8–35,7 / 41,8–48,0 / 52,0–54,9 ms |
-| Jeda 30 / 40 / 50 ms, p99 | 35,4–41,3 / 44,2–53,4 / 54,9–58,3 ms |
-| Jeda terlama dalam 100 jadwal | 74–78 ms di Android 14 dan 16; satu kali 338 ms di Android 10 |
-| Klik terkirim yang hilang | 1 dari 9.846 |
+| Jam server | ±3,2–4,3 ms menurut NTP. **Dari Shopee sendiri hanya bisa dipastikan ±0,1 detik** |
+| Klik pertama diterima dibanding jadwal, terhadap jam di atas (300 jadwal) | median 0,6–1,0 ms, p95 2,2–4,1 ms, p99 3,4–5,4 ms, terburuk 6,7 ms (22,1 ms di putaran lain) |
+| Jeda 30 / 40 / 50 ms, rata-rata terukur | 30,0–30,2 / 40,0–40,1 / 50,0–50,1 ms |
+| Jeda 30 / 40 / 50 ms, p95 | 32,4–33,2 / 42,0–44,7 / 51,9–54,7 ms |
+| Jeda 30 / 40 / 50 ms, p99 | 36,0–37,1 / 44,8–49,0 / 55,2–61,1 ms |
+| Jeda terlama dalam 100 jadwal | 59–91 ms (338 ms di putaran lain) |
+| Jeda 40 ms saat aplikasinya 75% / 83% sibuk, rata-rata terukur | 42 / 53 ms |
+| Klik terkirim yang hilang | 0 dari 9.849 (1 di putaran lain) |
 | Batas 15 klik | tepat 15 |
 | Alur beli tiruan (54 percobaan: tombol varian pindah, tetap, satu jendela, dengan ketukan pembuka) | selalu berhenti di checkout, 0 klik mengenai "Buat Pesanan" |
 | Lembar varian tertutup lalu terbuka lagi saat klik berjalan (15 percobaan) | ditahan paling lama 0,8 detik (1,2 detik di putaran lain), lalu lanjut sampai checkout; 0 klik mengenai "Buat Pesanan" |
 | Dua tombol beli sekaligus (9 percobaan) | ditahan, lalu yang terdekat dipakai; 0 klik di tombol yang salah |
-| Halaman "Pemeriksaan Keamanan" muncul saat klik berjalan (9 percobaan) | 0 klik di halaman itu, "RUN GAGAL" setelah 0,8–1,0 detik |
+| Halaman "Pemeriksaan Keamanan" muncul saat klik berjalan, sesudah aplikasi sibuk 0–100 ms (24 percobaan) | 0 klik di halaman itu, "RUN GAGAL" setelah 0,9–1,1 detik |
+| Checkout langsung muncul dengan "Buat Pesanan" aktif, sesudah aplikasi sibuk 0–100 ms (24 percobaan) | 0 klik mengenai "Buat Pesanan" |
 | Checkout yang baru muncul setelah 2,5 detik (9 percobaan) | ditunggu, total terbaca, 0 klik mengenai "Buat Pesanan" |
-| Tombol berubah di halaman yang sama (15 percobaan) | paling banyak 1 klik tambahan, terjadi 1 kali (3 kali di putaran lain) |
+| Tombol berubah di halaman yang sama (15 percobaan) | 0 klik mengenai "Buat Pesanan" |
 | Pesanan jadi 0,6 detik setelah klik berhenti, total di atas batas (3 percobaan) | spanduk merah di panel, layar utama, dan Riwayat |
 | Batas Rp95.000 untuk barang Rp90.000 dengan total normal Rp99.000 (3 percobaan) | tidak disimpan; diterima setelah total checkout terbaca |
 | Sampai pesanan dibuat, total Rp1 di atas batas (9 percobaan) | 0 klik di "Buat Pesanan" |
 | Sampai pesanan dibuat, total pas di batas (18 percobaan) | selalu ditekan, tepat 1 klik |
-| "Ingatkan Saya" sampai 300 ms setelah jam mulai (9 percobaan) | 0 klik sebelum tombolnya berubah, klik pertama 21–79 ms sesudahnya |
-| Klik pertama setelah ketukan pembuka (15 percobaan) | median 1,7 ms, terburuk 26,1 ms (135,7 ms di putaran lain) |
+| "Ingatkan Saya" sampai 300 ms setelah jam mulai (9 percobaan) | 0 klik sebelum tombolnya berubah, klik pertama 27–52 ms sesudahnya |
+| Klik pertama setelah ketukan pembuka (15 percobaan) | median 1,3 ms, terburuk 44,2 ms (135,7 ms di putaran lain) |
 | Layar tidak terbaca saat klik berjalan | paling banyak 1 klik lagi, lalu "RUN GAGAL" setelah 1,0 detik |
 | Layanan dimatikan saat klik berjalan (9 percobaan) | berhenti, "RUN GAGAL" beserta alasannya di Riwayat |
 | Tombol volume, pindah aplikasi, halaman baru di aplikasi lain | berhenti |
 | Layanan dimatikan saat menunggu | notifikasi muncul; alarm cadangan setelah 30 detik |
+
+Tiga baris tentang halaman dan tombol yang berubah juga dibandingkan langsung dengan cara 1.1.0-uji2, yang mengirim ketukan lagi setelah 40 ms walaupun layar belum menjawab. Masing-masing 288 percobaan:
+
+| | 1.1.0-uji2 | 1.1.0-uji3 |
+|---|---|---|
+| Ada ketukan yang dikirim saat halaman keamanan sedang dibuka | di 238 percobaan | 0 |
+| Ada ketukan yang dikirim saat lembar varian atau checkout sedang dibuka | di 241 percobaan | 0 |
+| Tombol berubah di halaman yang sama, "Buat Pesanan" tertekan | di 35 percobaan, semuanya Android 10 | 0 |
+
+Ketukan seperti itu hampir selalu masih mendarat di halaman lama. Di putaran lain, 1 dari 200 mendarat di halaman keamanan yang baru muncul.
 
 Ulangi dengan membuka catatan proses di tab Actions.
 
@@ -133,7 +145,7 @@ Ulangi dengan membuka catatan proses di tab Actions.
 - Audit berjalan di emulator dengan aplikasi tiruan. Belum diuji di HP fisik atau di aplikasi Shopee yang sebenarnya.
 - Server Shopee hanya mengirim jam dalam detik bulat. Dari situ jamnya bisa dipastikan sampai kira-kira ±0,1 detik; ketelitian beberapa milidetik datang dari NTP, dengan anggapan server Shopee juga mengikuti jam standar.
 - Presisi berlaku sampai klik diterima aplikasi. Setelah itu ada jaringan, antrean server, dan stok, jadi tidak ada jaminan dapat barang.
-- Kalau tombol berubah menjadi "Buat Pesanan" di halaman yang sama, satu ketukan yang sudah terkirim masih bisa mengenainya. Ini berlaku juga untuk harga maksimum.
+- Satu ketukan masih mungkin mengenai "Buat Pesanan" kalau layar diperiksa tepat sebelum aplikasinya sempat memproses ketukan terakhir. Di emulator ini tidak terjadi dalam 864 percobaan dengan cara sekarang; di HP Anda belum diketahui. Ini berlaku juga untuk harga maksimum.
 - Total harga dibaca dari teks di layar. Kalau ada beberapa angka di baris total, yang terbesar dipakai. Kalau tidak terbaca, panel mengatakannya.
 - Sejak Android 14 aplikasi bisa menyembunyikan tombol sensitif dari layanan aksesibilitas. Kalau Shopee melakukannya, checkout tidak terdeteksi: klik tetap ditahan di halaman baru, tapi baru berakhir di batas durasi.
 - Pengawas tidak bisa memberi tahu kalau HP menutup paksa aplikasi (force stop), karena Android ikut menghapus alarmnya. Peringatannya baru muncul saat layanan hidup lagi.
